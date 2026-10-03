@@ -36,7 +36,10 @@ class Reply:
 
 class Model(Protocol):
     async def complete(
-        self, messages: Sequence[Message], tools: Sequence[dict], *,
+        self,
+        messages: Sequence[Message],
+        tools: Sequence[dict],
+        *,
         on_text: Callable[[str], None] | None = None,
     ) -> Reply: ...
 

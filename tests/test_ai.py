@@ -2,7 +2,6 @@ import json
 import unittest
 
 import httpx
-
 from loopkite_ai import Call, ChatModel, Message, ProtocolError, Usage
 
 
@@ -14,7 +13,10 @@ class ChatTest(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(json.loads(request.content)["messages"][-1]["tool_call_id"], "a")
             return response
 
-        messages = [Message("assistant", "", (Call("a", "x", {}),)), Message("tool", "1", call_id="a")]
+        messages = [
+            Message("assistant", "", (Call("a", "x", {}),)),
+            Message("tool", "1", call_id="a"),
+        ]
         async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http:
             model = ChatModel("test", "https://example.invalid/v1", "key", client=http)
             return await model.complete(messages, on_text=callback)
@@ -26,8 +28,12 @@ class ChatTest(unittest.IsolatedAsyncioTestCase):
             {"index": 1, "function": {"arguments": '"id": 3}'}},
         ]
         events = [{"choices": [{"delta": {"tool_calls": [p]}}]} for p in parts]
-        events.extend([{"choices": [{"finish_reason": "tool_calls"}]},
-                       {"usage": {"prompt_tokens": 10, "completion_tokens": 5}}])
+        events.extend(
+            [
+                {"choices": [{"finish_reason": "tool_calls"}]},
+                {"usage": {"prompt_tokens": 10, "completion_tokens": 5}},
+            ]
+        )
         text = "".join(f"data: {json.dumps(e)}\n\n" for e in events) + "data: [DONE]\n\n"
         response = httpx.Response(200, headers={"content-type": "text/event-stream"}, text=text)
         reply = await self.request(response, lambda _: None)
@@ -37,8 +43,12 @@ class ChatTest(unittest.IsolatedAsyncioTestCase):
     async def test_fail_closed_on_truncation(self):
         for reason in [None, "length", "content_filter"]:
             with self.assertRaises(ProtocolError):
-                await self.request(httpx.Response(200, json={"choices": [{"finish_reason": reason}]}))
+                await self.request(
+                    httpx.Response(200, json={"choices": [{"finish_reason": reason}]})
+                )
 
     async def test_normal_message(self):
         choice = {"message": {"content": "OK"}, "finish_reason": "stop"}
-        self.assertEqual((await self.request(httpx.Response(200, json={"choices": [choice]}))).text, "OK")
+        self.assertEqual(
+            (await self.request(httpx.Response(200, json={"choices": [choice]}))).text, "OK"
+        )

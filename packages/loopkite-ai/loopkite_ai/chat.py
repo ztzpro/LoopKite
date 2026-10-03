@@ -18,9 +18,15 @@ def _encode(item):
         result["tool_call_id"] = item.call_id
     if item.calls:
         result["tool_calls"] = [
-            {"id": c.id, "type": "function", "function": {
-                "name": c.name, "arguments": json.dumps(c.arguments, ensure_ascii=False)
-            }} for c in item.calls
+            {
+                "id": c.id,
+                "type": "function",
+                "function": {
+                    "name": c.name,
+                    "arguments": json.dumps(c.arguments, ensure_ascii=False),
+                },
+            }
+            for c in item.calls
         ]
     return result
 
@@ -90,8 +96,11 @@ class ChatModel:
         self.client = client
 
     async def complete(self, messages, tools=(), *, on_text=None):
-        body = {"model": self.model, "messages": [_encode(m) for m in messages],
-                "stream": on_text is not None}
+        body = {
+            "model": self.model,
+            "messages": [_encode(m) for m in messages],
+            "stream": on_text is not None,
+        }
         if tools:
             body["tools"] = [{"type": "function", "function": tool} for tool in tools]
         if on_text is not None:
