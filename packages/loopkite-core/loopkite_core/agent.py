@@ -1,0 +1,173 @@
+"""The loop owns control flow. Applications supply the model, capabilities and sinks."""
+
+import asyncio
+import time
+from collections.abc import Callable
+from dataclasses import asdict, dataclass
+from uuid import uuid4
+
+from loopkite_ai import Message, Model, ProtocolError
+
+from .registry import Registry
+
+
+class LimitExceeded(RuntimeError):
+    pass
+
+
+@dataclass(frozen=True)
+class Limits:
+    turns: int = 12
+    calls: int = 32
+    tokens: int = 64000
+    parallel: int = 4
+    result_chars: int = 12000
+    model_seconds: float = 90
+    tool_seconds: float = 30
+
+    def __post_init__(self):
+        if min(asdict(self).values()) <= 0:
+            raise ValueError("limits must be positive")
+
+
+class Agent:
+    def __init__(
+        self,
+        model: Model,
+        *,
+        tools=(),
+        system="",
+        limits=Limits(),
+        approve=None,
+        observe: Callable[[dict], None] | None = None,
+    ):
+        self.model = model
+        self.registry = Registry(tools)
+        self.system = system
+        self.limits = limits
+        self.approve = approve
+        self.observe = observe
+        self._active = None
+        self._pending = []
+        self.history = []
+
+    def steer(self, text: str):
+        if not self._active:
+            raise RuntimeError("agent is idle")
+        self._pending.append(Message("user", text))
+
+    def cancel(self):
+        return self._active.cancel() if self._active else False
+
+    async def run(self, prompt: str, *, on_text=None, parent_id=None) -> str:
+        if self._active:
+            raise RuntimeError("use separate agents for concurrent sessions")
+        if not prompt.strip():
+            raise ValueError("empty prompt")
+        self._active = asyncio.current_task()
+        run_id = uuid4().hex
+        start = time.perf_counter()
+
+        def emit(kind, **data):
+            if self.observe:
+                self.observe(
+                    {
+                        "event": kind,
+                        "run_id": run_id,
+                        "parent_id": parent_id,
+                        "elapsed": time.perf_counter() - start,
+                        **data,
+                    }
+                )
+
+        try:
+            emit("run.started")
+            turn = [Message("user", prompt)]
+            result = await self._loop(turn, emit, on_text)
+            self.history.extend(turn)
+            emit("run.finished", status="ok")
+            return result
+        except asyncio.CancelledError:
+            emit("run.finished", status="cancelled")
+            raise
+        except Exception as exc:
+            emit("run.finished", status="error", error=type(exc).__name__)
+            raise
+        finally:
+            self._active = None
+            self._pending.clear()
+
+    async def _loop(self, turn, emit, on_text):
+        registry, visible = self.registry.for_run()
+        prefix = [Message("system", self.system)] if self.system else []
+        calls = tokens = 0
+        for step in range(self.limits.turns):
+            turn.extend(self._pending)
+            self._pending.clear()
+            offered = frozenset(visible)
+            schemas = [registry.entries[name].schema() for name in sorted(offered)]
+            emit("model.started", step=step, tools=len(offered))
+            start = time.perf_counter()
+            async with asyncio.timeout(self.limits.model_seconds):
+                reply = await self.model.complete(
+                    [*prefix, *self.history, *turn], schemas, on_text=on_text
+                )
+            usage = reply.usage
+            emit(
+                "model.finished",
+                step=step,
+                seconds=time.perf_counter() - start,
+                usage=asdict(usage) if usage else None,
+            )
+            if usage:
+                tokens += usage.input_tokens + usage.output_tokens
+            calls += len(reply.calls)
+            if tokens > self.limits.tokens or calls > self.limits.calls:
+                raise LimitExceeded("model token or tool call budget exhausted")
+            if len({c.id for c in reply.calls}) != len(reply.calls):
+                raise ProtocolError("duplicate tool call id")
+            turn.append(Message("assistant", reply.text, reply.calls))
+            if not reply.calls:
+                if self._pending:
+                    continue
+                return reply.text
+            if step + 1 == self.limits.turns:
+                break  # No side effects if the model cannot receive another result.
+            turn.extend(await self._tools(reply.calls, registry, offered, emit))
+        raise LimitExceeded("turn budget exhausted")
+
+    async def _tools(self, calls, registry, offered, emit):
+        gate = asyncio.Semaphore(self.limits.parallel)
+
+        async def execute(call):
+            async with gate:
+                start = time.perf_counter()
+                name = call.name if call.name in offered else "<unknown>"
+                emit("tool.started", name=name)
+                ok, result = await registry.invoke(
+                    call, offered, self.approve, self.limits.tool_seconds
+                )
+                cut = len(result) > self.limits.result_chars
+                emit(
+                    "tool.finished",
+                    name=name,
+                    seconds=time.perf_counter() - start,
+                    ok=ok,
+                    truncated=cut,
+                )
+                if cut:
+                    result = result[: self.limits.result_chars] + "\n[truncated]"
+                if not ok:
+                    result = "Error: " + result
+                return Message("tool", result, call_id=call.id)
+
+        if all(
+            c.name in offered
+            and registry.entries[c.name].parallel
+            and not registry.entries[c.name].approval
+            for c in calls
+        ):
+            async with asyncio.TaskGroup() as group:
+                jobs = [group.create_task(execute(c)) for c in calls]
+            return [job.result() for job in jobs]
+        return [await execute(c) for c in calls]
