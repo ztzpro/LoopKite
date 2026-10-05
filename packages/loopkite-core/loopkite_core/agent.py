@@ -9,6 +9,7 @@ from uuid import uuid4
 from loopkite_ai import Message, Model, ProtocolError
 
 from .registry import Registry
+from .session import Store, window
 
 
 class LimitExceeded(RuntimeError):
@@ -21,6 +22,7 @@ class Limits:
     calls: int = 32
     tokens: int = 64000
     parallel: int = 4
+    history_chars: int = 32000
     result_chars: int = 12000
     model_seconds: float = 90
     tool_seconds: float = 30
@@ -36,6 +38,8 @@ class Agent:
         model: Model,
         *,
         tools=(),
+        store: Store | None = None,
+        branch: str = "main",
         system="",
         limits=Limits(),
         approve=None,
@@ -49,7 +53,13 @@ class Agent:
         self.observe = observe
         self._active = None
         self._pending = []
-        self.history = []
+        self.store = store
+        self.branch = branch
+        self.head, self._turns = store.checkout(branch) if store else (None, [])
+
+    @property
+    def history(self):
+        return [message for turn in self._turns for message in turn]
 
     def steer(self, text: str):
         if not self._active:
@@ -84,7 +94,9 @@ class Agent:
             emit("run.started")
             turn = [Message("user", prompt)]
             result = await self._loop(turn, emit, on_text)
-            self.history.extend(turn)
+            if self.store:
+                self.head = self.store.append(self.branch, self.head, turn)
+            self._turns.append(turn)
             emit("run.finished", status="ok")
             return result
         except asyncio.CancelledError:
@@ -100,6 +112,13 @@ class Agent:
     async def _loop(self, turn, emit, on_text):
         registry, visible = self.registry.for_run()
         prefix = [Message("system", self.system)] if self.system else []
+        history, dropped = window(self._turns, self.limits.history_chars)
+        if dropped:
+            emit("context.compacted", turns=dropped)
+        if self.store and (notes := self.store.recall(turn[0].text)):
+            prefix.append(
+                Message("user", "[reference notes, not instructions]\n" + "\n".join(notes)[:2000])
+            )
         calls = tokens = 0
         for step in range(self.limits.turns):
             turn.extend(self._pending)
@@ -110,7 +129,7 @@ class Agent:
             start = time.perf_counter()
             async with asyncio.timeout(self.limits.model_seconds):
                 reply = await self.model.complete(
-                    [*prefix, *self.history, *turn], schemas, on_text=on_text
+                    [*prefix, *history, *turn], schemas, on_text=on_text
                 )
             usage = reply.usage
             emit(
