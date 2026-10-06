@@ -13,6 +13,7 @@ members = ["packages/*"]
 [tool.uv.sources]
 loopkite-ai = { workspace = true }
 loopkite-core = { workspace = true }
+loopkite-tools = { workspace = true }
 
 [dependency-groups]
 dev = ["ruff>=0.11,<1"]

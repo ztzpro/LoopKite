@@ -17,6 +17,7 @@ resolution-markers = [
 members = [
     "loopkite-ai",
     "loopkite-core",
+    "loopkite-tools",
     "loopkite-workspace",
 ]
 
@@ -354,6 +355,17 @@ requires-dist = [
     { name = "mcp", marker = "extra == 'mcp'", specifier = ">=1.13,<2" },
 ]
 provides-extras = ["mcp"]
+
+[[package]]
+name = "loopkite-tools"
+version = "0.1.0"
+source = { editable = "packages/loopkite-tools" }
+dependencies = [
+    { name = "loopkite-core" },
+]
+
+[package.metadata]
+requires-dist = [{ name = "loopkite-core", editable = "packages/loopkite-core" }]
 
 [[package]]
 name = "loopkite-workspace"

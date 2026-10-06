@@ -3,6 +3,7 @@
 import asyncio
 import time
 from collections.abc import Callable
+from contextvars import ContextVar
 from dataclasses import asdict, dataclass
 from uuid import uuid4
 
@@ -10,6 +11,8 @@ from loopkite_ai import Message, Model, ProtocolError
 
 from .registry import Registry
 from .session import Store, window
+
+current_run = ContextVar("current_run", default=None)
 
 
 class LimitExceeded(RuntimeError):
@@ -76,6 +79,8 @@ class Agent:
             raise ValueError("empty prompt")
         self._active = asyncio.current_task()
         run_id = uuid4().hex
+        parent_id = parent_id or current_run.get()
+        token = current_run.set(run_id)
         start = time.perf_counter()
 
         def emit(kind, **data):
@@ -106,6 +111,7 @@ class Agent:
             emit("run.finished", status="error", error=type(exc).__name__)
             raise
         finally:
+            current_run.reset(token)
             self._active = None
             self._pending.clear()
 
