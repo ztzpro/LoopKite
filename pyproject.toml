@@ -14,6 +14,7 @@ members = ["packages/*"]
 loopkite-ai = { workspace = true }
 loopkite-core = { workspace = true }
 loopkite-tools = { workspace = true }
+loopkite-rag = { workspace = true }
 
 [dependency-groups]
 dev = ["ruff>=0.11,<1"]
