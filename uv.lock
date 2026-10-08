@@ -18,6 +18,7 @@ members = [
     "loopkite-ai",
     "loopkite-core",
     "loopkite-eval",
+    "loopkite-medical",
     "loopkite-rag",
     "loopkite-tools",
     "loopkite-workspace",
@@ -362,6 +363,21 @@ provides-extras = ["mcp"]
 name = "loopkite-eval"
 version = "0.1.0"
 source = { editable = "packages/loopkite-eval" }
+
+[[package]]
+name = "loopkite-medical"
+version = "0.1.0"
+source = { editable = "packages/loopkite-medical" }
+dependencies = [
+    { name = "loopkite-core" },
+    { name = "loopkite-rag" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "loopkite-core", editable = "packages/loopkite-core" },
+    { name = "loopkite-rag", editable = "packages/loopkite-rag" },
+]
 
 [[package]]
 name = "loopkite-rag"

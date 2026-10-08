@@ -16,6 +16,7 @@ loopkite-core = { workspace = true }
 loopkite-tools = { workspace = true }
 loopkite-rag = { workspace = true }
 loopkite-eval = { workspace = true }
+loopkite-medical = { workspace = true }
 
 [dependency-groups]
 dev = ["ruff>=0.11,<1"]
