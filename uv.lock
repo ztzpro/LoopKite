@@ -17,6 +17,7 @@ resolution-markers = [
 members = [
     "loopkite-ai",
     "loopkite-core",
+    "loopkite-eval",
     "loopkite-rag",
     "loopkite-tools",
     "loopkite-workspace",
@@ -356,6 +357,11 @@ requires-dist = [
     { name = "mcp", marker = "extra == 'mcp'", specifier = ">=1.13,<2" },
 ]
 provides-extras = ["mcp"]
+
+[[package]]
+name = "loopkite-eval"
+version = "0.1.0"
+source = { editable = "packages/loopkite-eval" }
 
 [[package]]
 name = "loopkite-rag"

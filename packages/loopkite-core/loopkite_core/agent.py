@@ -133,9 +133,18 @@ class Agent:
             schemas = [registry.entries[name].schema() for name in sorted(offered)]
             emit("model.started", step=step, tools=len(offered))
             start = time.perf_counter()
+            seen_text = False
+
+            def forward(text, start=start):
+                nonlocal seen_text
+                if not seen_text:
+                    emit("model.first_token", seconds=time.perf_counter() - start)
+                    seen_text = True
+                on_text(text)
+
             async with asyncio.timeout(self.limits.model_seconds):
                 reply = await self.model.complete(
-                    [*prefix, *history, *turn], schemas, on_text=on_text
+                    [*prefix, *history, *turn], schemas, on_text=forward if on_text else None
                 )
             usage = reply.usage
             emit(
