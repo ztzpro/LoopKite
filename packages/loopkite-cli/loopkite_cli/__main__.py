@@ -1,0 +1,136 @@
+import argparse
+import asyncio
+import json
+import sys
+from contextlib import AsyncExitStack
+from pathlib import Path
+
+import httpx
+from loopkite_ai.config import configured
+from loopkite_core import Agent, LimitExceeded, Store
+from loopkite_core.plugins import Plugin, compose, installed
+from loopkite_core.tasks import workers
+from loopkite_rag import KnowledgeBase
+from loopkite_tools import arithmetic
+from loopkite_tools.library import library
+
+
+def parser():
+    p = argparse.ArgumentParser(description="LoopKite · use a model endpoint or --demo")
+    p.add_argument("prompt", nargs="?", help="omit to start a REPL")
+    p.add_argument("--demo", action="store_true", help="echo text or execute /tool NAME JSON")
+    p.add_argument("--store", type=Path, help="opt in to plaintext session storage")
+    p.add_argument("--session", default="main")
+    p.add_argument("--trace", type=Path, help="append content-free runtime events as JSONL")
+    p.add_argument("--workers", action="store_true")
+    p.add_argument("--plugin", help="trusted installed loopkite.plugins entry point")
+    p.add_argument("--document", action="append", default=[], type=Path)
+    p.add_argument("--mcp-url", help="trusted Streamable HTTP server")
+    p.add_argument("--allow-tool", action="append", default=[])
+    return p
+
+
+async def approve(call):
+    if not sys.stdin.isatty():
+        return False
+    details = json.dumps(call.arguments, ensure_ascii=True)
+    decision = await asyncio.to_thread(input, f"Approve {call.name} {details}? [y/N] ")
+    return decision.strip().lower() == "y"
+
+
+async def serve(args):
+    model = configured(demo=args.demo)
+    store = Store(args.store, args.plugin or "general") if args.store else None
+    branch = args.session
+    async with AsyncExitStack() as stack:
+        trace = stack.enter_context(args.trace.open("a", encoding="utf-8")) if args.trace else None
+
+        def observe(event):
+            if trace:
+                print(json.dumps(event), file=trace, flush=True)
+
+        plugins = [Plugin("builtin", (arithmetic(),))]
+        if args.plugin:
+            plugins.append(installed(args.plugin, documents=args.document))
+        elif args.document:
+            kb = KnowledgeBase()
+            for path in args.document:
+                kb.add_document(path)
+            plugins.append(library(kb))
+        if args.workers:
+            options = compose(plugins)
+            plugins.append(
+                workers(
+                    model, tools=options["tools"], instructions=options["system"], observe=observe
+                )
+            )
+        if args.mcp_url:
+            from loopkite_core.mcp import connect
+
+            server = connect("remote", args.allow_tool, url=args.mcp_url, deferred=False)
+            plugins.append(await stack.enter_async_context(server))
+
+        def build():
+            return Agent(
+                model,
+                store=store,
+                branch=branch,
+                approve=approve,
+                observe=observe,
+                **compose(plugins),
+            )
+
+        agent = build()
+        if args.prompt is not None:
+            print(await agent.run(args.prompt))
+            return
+        print("LoopKite · /tools  /fork NAME  /switch NAME  /remember LABEL TEXT  /quit")
+        while True:
+            try:
+                text = (await asyncio.to_thread(input, f"{branch} › ")).strip()
+            except EOFError:
+                return
+            if text == "/quit":
+                return
+            if not text:
+                continue
+            if text == "/tools":
+                print(*agent.registry.entries, sep="\n")
+                continue
+            verb, _, arg = text.partition(" ")
+            if verb in ("/remember", "/switch", "/fork"):
+                if not store or not arg:
+                    print("Specify --store and a command argument.")
+                    continue
+                if verb == "/remember":
+                    key, _, value = arg.partition(" ")
+                    if key and value:
+                        store.remember(key, value)
+                    continue
+                if verb == "/fork":
+                    store.fork(branch, arg)
+                branch = arg
+                agent = build()
+                continue
+            try:
+                await agent.run(text, on_text=lambda s: print(s, end="", flush=True))
+                print()
+            except (ValueError, LimitExceeded, TimeoutError, httpx.HTTPError) as exc:
+                print(f"\nRun failed: {type(exc).__name__}", file=sys.stderr)
+
+
+def main():
+    p = parser()
+    args = p.parse_args()
+    if bool(args.mcp_url) != bool(args.allow_tool):
+        p.error("provide both --mcp-url and --allow-tool")
+    try:
+        asyncio.run(serve(args))
+    except (ValueError, LookupError, OSError, LimitExceeded, httpx.HTTPError) as exc:
+        p.error(str(exc))
+    except KeyboardInterrupt:
+        sys.exit(130)
+
+
+if __name__ == "__main__":
+    main()

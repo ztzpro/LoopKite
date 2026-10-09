@@ -16,6 +16,7 @@ resolution-markers = [
 [manifest]
 members = [
     "loopkite-ai",
+    "loopkite-cli",
     "loopkite-core",
     "loopkite-eval",
     "loopkite-medical",
@@ -336,6 +337,25 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [{ name = "httpx", specifier = ">=0.27,<1" }]
+
+[[package]]
+name = "loopkite-cli"
+version = "0.1.0"
+source = { editable = "packages/loopkite-cli" }
+dependencies = [
+    { name = "loopkite-ai" },
+    { name = "loopkite-core" },
+    { name = "loopkite-rag" },
+    { name = "loopkite-tools" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "loopkite-ai", editable = "packages/loopkite-ai" },
+    { name = "loopkite-core", editable = "packages/loopkite-core" },
+    { name = "loopkite-rag", editable = "packages/loopkite-rag" },
+    { name = "loopkite-tools", editable = "packages/loopkite-tools" },
+]
 
 [[package]]
 name = "loopkite-core"
