@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LoopKite · 运行台</title>
+  <link rel="stylesheet" href="/static/console.css"><script src="/static/console.js" defer></script>
+</head>
+<body>
+<header>
+  <svg width="34" height="36" viewBox="0 0 34 36" aria-hidden="true">
+    <path d="M7 12L30 2 24 26Z" fill="#214eae"/><path d="M7 12L30 2 17 16Z" fill="#6baaf3"/>
+    <path d="M17 16Q19 31 9 28T5 24Q12 21 9 35" stroke="#214eae" stroke-width="1.8" fill="none"/>
+  </svg>
+  <strong>LoopKite</strong><span class="divider">工作台</span><span id="mode" role="status">连接中</span>
+</header>
+<main>
+  <section>
+    <nav><b>当前会话</b><button id="reset">＋ 新会话</button></nav>
+    <div id="thread" role="log" aria-label="会话内容">
+      <div id="intro">
+        <svg viewBox="0 0 280 104" width="260" aria-hidden="true">
+          <path d="M2 98C110 50 120 96 76 83S156 48 214 31" fill="none" stroke="#668acb" stroke-dasharray="5 5" stroke-width="2"/>
+          <path d="M157 21L251 7 218 65 210 34Z" fill="#214eae"/><path d="M157 21L251 7 210 34Z" fill="#81baf9"/>
+          <path d="M210 34L251 7 215 42Z" fill="#143777"/>
+        </svg>
+        <h1>从一个任务开始</h1><p id="hint"></p><div id="samples"></div>
+      </div>
+    </div>
+    <form><textarea id="prompt" rows="3" maxlength="16000" placeholder="输入任务…" aria-label="任务"></textarea>
+      <footer><small>Enter 发送 · Shift + Enter 换行</small><button class="primary" id="run" disabled>运行 ↗</button></footer>
+    </form>
+  </section>
+  <aside>
+    <h2>运行观察</h2><p id="state">等待任务</p>
+    <dl><dt>耗时</dt><dd id="elapsed">—</dd><dt>模型请求</dt><dd id="requests">—</dd>
+      <dt>工具调用</dt><dd id="calls">—</dd><dt>输入 / 输出 Token</dt><dd id="usage">—</dd></dl>
+    <h3>执行轨迹</h3><ol id="events"></ol>
+    <h3>可用工具</h3><ul id="tools"></ul>
+  </aside>
+</main>
+</body></html>
