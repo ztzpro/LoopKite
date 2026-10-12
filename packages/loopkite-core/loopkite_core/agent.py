@@ -41,6 +41,7 @@ class Agent:
         model: Model,
         *,
         tools=(),
+        rank_tools=None,
         store: Store | None = None,
         branch: str = "main",
         system="",
@@ -49,7 +50,7 @@ class Agent:
         observe: Callable[[dict], None] | None = None,
     ):
         self.model = model
-        self.registry = Registry(tools)
+        self.registry = Registry(tools, rank_tools=rank_tools)
         self.system = system
         self.limits = limits
         self.approve = approve

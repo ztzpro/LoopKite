@@ -39,13 +39,16 @@ def terms(text):
 
 
 class Registry:
-    def __init__(self, tools=()):
+    def __init__(self, tools=(), *, rank_tools=None):
+        self.rank_tools = rank_tools
         self.entries = {}
         self.validators = {}
         for tool in tools:
             self.register(tool)
 
     def register(self, tool: Tool):
+        if tool.deferred and tool.name == "search_tools":
+            raise ValueError("search_tools is reserved")
         if not re.fullmatch(r"[a-zA-Z0-9_-]{1,64}", tool.name) or tool.name in self.entries:
             raise ValueError(f"invalid or duplicate tool: {tool.name}")
         Draft202012Validator.check_schema(tool.parameters)
@@ -70,14 +73,23 @@ class Registry:
         if len(visible) != len(self.entries):
 
             async def search(query):
-                matches = self.discover(query)
+                if self.rank_tools is None:
+                    matches = registry.discover(query)
+                else:
+                    # An index may be stale. It may only suggest names in this run's snapshot.
+                    candidates = await self.rank_tools(query, 5)
+                    matches = [
+                        n
+                        for n in dict.fromkeys(candidates)
+                        if n in registry.entries and registry.entries[n].deferred
+                    ][:5]
                 visible.update(matches)
                 return matches
 
             registry.register(
                 Tool(
                     "search_tools",
-                    "Find and enable matching tools by keyword for this run.",
+                    "Find and enable matching tools for the next request in this run.",
                     fields(query="string"),
                     search,
                 )

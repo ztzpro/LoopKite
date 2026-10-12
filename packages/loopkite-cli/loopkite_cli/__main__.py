@@ -12,7 +12,7 @@ from loopkite_core.plugins import Plugin, compose, installed
 from loopkite_core.tasks import workers
 from loopkite_rag import KnowledgeBase
 from loopkite_tools import arithmetic
-from loopkite_tools.library import library
+from loopkite_tools.library import library, tool_ranker
 
 
 def parser():
@@ -26,6 +26,9 @@ def parser():
     p.add_argument("--plugin", help="trusted installed loopkite.plugins entry point")
     p.add_argument("--document", action="append", default=[], type=Path)
     p.add_argument("--mcp-url", help="trusted Streamable HTTP server")
+    p.add_argument(
+        "--defer-tools", action="store_true", help="Search MCP descriptions before exposing schemas"
+    )
     p.add_argument("--allow-tool", action="append", default=[])
     return p
 
@@ -64,16 +67,21 @@ async def serve(args):
                     model, tools=options["tools"], instructions=options["system"], observe=observe
                 )
             )
+        rank_tools = None
         if args.mcp_url:
             from loopkite_core.mcp import connect
 
-            server = connect("remote", args.allow_tool, url=args.mcp_url, deferred=False)
-            plugins.append(await stack.enter_async_context(server))
+            server = connect("remote", args.allow_tool, url=args.mcp_url, deferred=args.defer_tools)
+            remote = await stack.enter_async_context(server)
+            plugins.append(remote)
+            if args.defer_tools:
+                rank_tools = tool_ranker(KnowledgeBase(), remote.tools)
 
         def build():
             return Agent(
                 model,
                 store=store,
+                rank_tools=rank_tools,
                 branch=branch,
                 approve=approve,
                 observe=observe,
