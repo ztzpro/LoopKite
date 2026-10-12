@@ -63,6 +63,8 @@ class _Assembly:
             self.reason = choice.get("finish_reason")
 
     def finish(self):
+        if not self.parts and not self.chunks:
+            raise ProtocolError("empty model response")
         if self.reason != ("tool_calls" if self.parts else "stop"):
             raise ProtocolError(f"incomplete or unsafe response: {self.reason}")
         calls = []
@@ -86,7 +88,7 @@ class ChatModel:
     def __init__(self, model: str, base_url: str, api_key: str = "", *, client=None):
         url = urlsplit(base_url)
         local = url.hostname in {"localhost", "127.0.0.1", "::1"}
-        if not model or not url.hostname or url.username or url.query or url.fragment:
+        if not model or not url.hostname or url.username is not None or url.query or url.fragment:
             raise ValueError("expected model and credential-free base URL")
         if url.scheme != "https" and not (local and url.scheme == "http"):
             raise ValueError("use HTTPS except for local models")
@@ -107,7 +109,9 @@ class ChatModel:
             body["stream_options"] = {"include_usage": True}
         if self.client is not None:
             return await self._request(self.client, body, on_text)
-        async with httpx.AsyncClient(timeout=60) as client:
+        # Retry only connection establishment, never a consumed stream or an executed tool.
+        transport = httpx.AsyncHTTPTransport(retries=1)
+        async with httpx.AsyncClient(timeout=60, transport=transport) as client:
             return await self._request(client, body, on_text)
 
     async def _request(self, client, body, on_text):

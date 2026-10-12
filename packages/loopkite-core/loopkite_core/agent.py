@@ -159,6 +159,10 @@ class Agent:
             calls += len(reply.calls)
             if tokens > self.limits.tokens or calls > self.limits.calls:
                 raise LimitExceeded("model token or tool call budget exhausted")
+            if reply.calls and tokens >= self.limits.tokens:
+                raise LimitExceeded("no remaining budget to consume tool results")
+            if any(not c.id or not c.name for c in reply.calls):
+                raise ProtocolError("missing tool call id or name")
             if len({c.id for c in reply.calls}) != len(reply.calls):
                 raise ProtocolError("duplicate tool call id")
             turn.append(Message("assistant", reply.text, reply.calls))

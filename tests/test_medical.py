@@ -1,4 +1,5 @@
 import unittest
+from importlib.metadata import entry_points
 from pathlib import Path
 
 from loopkite_ai import DemoModel
@@ -9,6 +10,7 @@ from loopkite_rag import KnowledgeBase
 
 
 class MedicalTest(unittest.IsolatedAsyncioTestCase):
+    @unittest.skipUnless(entry_points(group="loopkite.plugins", name="medical"), "optional plugin")
     async def test_installed_extension(self):
         source = Path(__file__).resolve().parents[1] / "examples" / "public-notes.md"
         plugin = installed("medical", documents=[source])

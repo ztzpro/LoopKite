@@ -1,6 +1,7 @@
 import argparse
 import asyncio
 import json
+import sqlite3
 import sys
 from contextlib import AsyncExitStack
 from pathlib import Path
@@ -116,7 +117,11 @@ async def serve(args):
                         store.remember(key, value)
                     continue
                 if verb == "/fork":
-                    store.fork(branch, arg)
+                    try:
+                        store.fork(branch, arg)
+                    except (KeyError, sqlite3.IntegrityError):
+                        print("Run a task first and choose an unused branch name.")
+                        continue
                 branch = arg
                 agent = build()
                 continue

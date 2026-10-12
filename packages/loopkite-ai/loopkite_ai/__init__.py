@@ -55,6 +55,21 @@ class DemoModel:
             _, name, raw = last.text.split(" ", 2)
             return Reply(calls=(Call(f"demo-{len(messages)}", name, json.loads(raw)),))
         text = "[offline] " + last.text
+        if last.role == "tool" and last.text.startswith("["):
+            try:
+                hits = json.loads(last.text)
+            except ValueError:
+                hits = None
+            if (
+                isinstance(hits, list)
+                and hits
+                and all(
+                    isinstance(hit, dict) and {"citation", "text"} <= hit.keys() for hit in hits
+                )
+            ):
+                text = "[offline]\n" + "\n\n".join(
+                    f"[{hit['citation']}]\n{hit['text']}" for hit in hits
+                )
         if on_text:
             on_text(text)
         return Reply(text)
