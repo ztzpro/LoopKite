@@ -1,5 +1,101 @@
+<div align="center">
+
 # LoopKite
 
-用 Python 构建可扩展的通用智能体运行时。模型接口与执行循环分离，应用按需组装工具、知识库和领域扩展。
+*用 Python 运行可调用工具的智能体，从同一条事件流观察它怎样完成任务。*
 
-设计取舍见 [架构记录](docs/architecture.md)。
+:star: 如果你喜欢这个项目，欢迎在 GitHub 上给它一颗星。
+
+[快速启动](#快速启动) • [接入模型](#接入模型) • [文档检索](#文档检索) • [评测](#评测) • [架构](docs/architecture.md)
+
+</div>
+
+LoopKite 是一个 Python 3.11+ 的智能体运行时。一次任务可以包含多轮模型请求、工具调用和追加指令。终端、Web 工作台和 Python 程序共用同一个循环。运行时不知道什么是医学文献，也不依赖 LangChain 或 LangGraph。
+
+## 快速启动
+
+在仓库根目录用 [uv](https://docs.astral.sh/uv/) 安装工作区。下文示例使用 PowerShell 7。首次同步会创建本地 `.venv`，不需要激活。
+
+```powershell
+uv sync --locked --all-packages --all-extras
+uv run --no-sync loopkite-web --demo
+```
+
+打开 <http://127.0.0.1:8765>，点击「计算 24 × 17」再运行。预期输出 `[offline] 408`，右侧可以看到两轮模型接口调用和一次工具执行。用 Ctrl+C 停止服务。
+
+`--demo` 不连接模型。它只识别 `/tool 工具名 JSON对象`，其余消息会原样回显。工具仍然实际运行，不要把演示模式当作沙箱。下面的例子不需要网络或密钥。
+
+```powershell
+uv run --no-sync loopkite --demo '/tool calculate {"left":24,"op":"*","right":17}'
+uv run --no-sync loopkite --demo --store .loopkite/chat.sqlite3
+```
+
+交互模式可用 `/tools`、`/remember 标签 正文`、`/fork 新分支`、`/switch 分支` 和 `/quit`。后两个分支命令以及记忆需要 `--store`；先完成至少一轮再创建分支。未指定存储时，仅在进程内保留上下文。Web 不使用 CLI 的数据库。
+
+> [!NOTE]
+> 根项目只管理工作区，包位于 `packages/`。修改依赖后重新同步所有成员。只需要通用终端时，可在独立检出中执行 `uv sync --locked --package loopkite-cli`；这不会安装医疗插件。`--no-sync` 使用当前环境，不对其裁剪。
+
+## 接入模型
+
+不加 `--demo` 时需要支持 Chat Completions、工具调用的服务；交互和 Web 还要求支持流式输出与用量选项。下面假设你已经在本机启动模型服务。替换模型名和端口，不会自动下载模型。
+
+```powershell
+$env:LOOPKITE_BASE_URL = 'http://127.0.0.1:8000/v1'
+$env:LOOPKITE_MODEL = 'your-served-model'
+# 如需鉴权，通过环境变量 LOOPKITE_API_KEY 提供密钥。
+uv run --no-sync loopkite --workers '用计算工具求 19 + 23'
+```
+
+`--workers` 添加一层可委派的子任务。子任务共享模型、使用独立会话和预算，不继承 MCP 连接或需审批工具。是否委派由模型决定。
+
+也可以直接嵌入 Python 程序：
+
+```python
+import asyncio
+from loopkite_ai import DemoModel
+from loopkite_core import Agent
+from loopkite_tools import arithmetic
+
+
+async def main():
+    agent = Agent(DemoModel(), tools=[arithmetic()], observe=print)
+    print(await agent.run('/tool calculate {"left":6,"op":"*","right":7}'))
+
+
+asyncio.run(main())
+```
+
+## 文档检索
+
+`--document` 可重复传入 UTF-8 Markdown、纯文本或可提取文字的 PDF。默认在内存中使用 BM25，不需要向量服务。引用 `public-notes.md#p1:0` 表示第一页中偏移为 0 的文本块。源文件名应唯一。
+
+```powershell
+uv run --no-sync loopkite --demo --document examples/public-notes.md '/tool search_documents {"query":"筛选"}'
+uv run --no-sync loopkite-web --demo --plugin medical --document examples/public-notes.md
+```
+
+第二行启用独立的 `loopkite-medical`。点击「检索文档」可以定位模拟记录 KT-17。插件还提供 `literature_review` 技能；默认不连接外站。切换到真实模型前，先了解[外部工具和数据边界](docs/architecture.md#外部工具与数据边界)。
+
+> [!WARNING]
+> 仅用于公开文献调研或合成数据实验，不用于临床诊断和处方。真实模型会收到问题及所用工具返回的片段；本地存储是明文。切勿上传患者资料、密钥或其他敏感内容。Web 仅供单用户回环地址使用，不得直接暴露到公网。
+
+## 评测
+
+```powershell
+uv run --no-sync python examples/evaluate_local.py
+uv run --no-sync loopkite --demo --trace run.jsonl '/tool calculate {"left":6,"op":"*","right":7}'
+uv run --no-sync loopkite-eval run.jsonl
+```
+
+第一个示例验证三条任务和三条检索标注。预期的未知工具拒绝算一次工具失败，但任务判定为通过。它验证指标流程，不代表模型准确率。`loopkite-eval` 汇总 JSONL 中所有运行；成本需通过 Python 接口显式提供单价。无用量时不猜测 Token 数。
+
+## 开发与验证
+
+```powershell
+uv run --no-sync python dev.py test -v
+uv run --no-sync ruff check .
+uv run --no-sync ruff format --check .
+uv build --all-packages --wheel
+```
+
+[架构与扩展示例](docs/architecture.md) 说明了会话树、Tool RAG、MCP、权限、评测口径和当前限制。所有内置示例默认不需要真实 API 凭据。

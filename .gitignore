@@ -11,3 +11,5 @@ dist/
 .env.*
 .loopkite/
 *.sqlite3*
+
+/run.jsonl
