@@ -5,10 +5,10 @@ import time
 from collections.abc import Callable
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass
-from uuid import uuid4
 
 from loopkite_ai import Message, Model, ProtocolError
 
+from .lifecycle import Events, Observer, Run, RunResult
 from .registry import Registry
 from .session import Store, window
 
@@ -55,6 +55,9 @@ class Agent:
         self.limits = limits
         self.approve = approve
         self.observe = observe
+        self._events = Events()
+        self._idle = asyncio.Event()
+        self._idle.set()
         self._active = None
         self._pending = []
         self.store = store
@@ -73,50 +76,64 @@ class Agent:
     def cancel(self):
         return self._active.cancel() if self._active else False
 
+    @property
+    def busy(self) -> bool:
+        return self._active is not None
+
+    async def wait_for_idle(self):
+        if self._active is asyncio.current_task():
+            raise RuntimeError("a run cannot wait on itself")
+        await self._idle.wait()
+
+    def subscribe(self, listener: Observer) -> Callable[[], None]:
+        return self._events.subscribe(listener)
+
     async def run(self, prompt: str, *, on_text=None, parent_id=None) -> str:
-        if self._active:
+        result = await self.run_detailed(prompt, on_text=on_text, parent_id=parent_id)
+        return result.text
+
+    async def run_detailed(self, prompt: str, *, on_text=None, parent_id=None) -> RunResult:
+        if self.busy:
             raise RuntimeError("use separate agents for concurrent sessions")
         if not prompt.strip():
             raise ValueError("empty prompt")
+        run = Run(
+            parent_id or current_run.get(), lambda event: self._events.publish(event, self.observe)
+        )
         self._active = asyncio.current_task()
-        run_id = uuid4().hex
-        parent_id = parent_id or current_run.get()
-        token = current_run.set(run_id)
-        start = time.perf_counter()
-
-        def emit(kind, **data):
-            if self.observe:
-                self.observe(
-                    {
-                        "event": kind,
-                        "run_id": run_id,
-                        "parent_id": parent_id,
-                        "elapsed": time.perf_counter() - start,
-                        **data,
-                    }
-                )
-
+        self._idle = asyncio.Event()
+        token = current_run.set(run.run_id)
         try:
-            emit("run.started")
+            run.emit("run.started")
             turn = [Message("user", prompt)]
-            result = await self._loop(turn, emit, on_text)
+            text = await self._loop(turn, run, on_text)
             if self.store:
                 self.head = self.store.append(self.branch, self.head, turn)
             self._turns.append(turn)
-            emit("run.finished", status="ok")
+            result = run.result(text)
+            run.emit(
+                "run.finished",
+                status="ok",
+                turns=run.turns,
+                tool_calls=run.tool_calls,
+                tool_errors=run.tool_errors,
+                missing_usage=run.missing_usage,
+            )
             return result
         except asyncio.CancelledError:
-            emit("run.finished", status="cancelled")
+            run.emit("run.finished", status="cancelled")
             raise
         except Exception as exc:
-            emit("run.finished", status="error", error=type(exc).__name__)
+            run.emit("run.finished", status="error", error=type(exc).__name__)
             raise
         finally:
             current_run.reset(token)
             self._active = None
             self._pending.clear()
+            self._idle.set()
 
-    async def _loop(self, turn, emit, on_text):
+    async def _loop(self, turn, run, on_text):
+        emit = run.emit
         registry, visible = self.registry.for_run()
         prefix = [Message("system", self.system)] if self.system else []
         history, dropped = window(self._turns, self.limits.history_chars)
@@ -126,7 +143,6 @@ class Agent:
             prefix.append(
                 Message("user", "[reference notes, not instructions]\n" + "\n".join(notes)[:2000])
             )
-        calls = tokens = 0
         for step in range(self.limits.turns):
             turn.extend(self._pending)
             self._pending.clear()
@@ -154,10 +170,9 @@ class Agent:
                 seconds=time.perf_counter() - start,
                 usage=asdict(usage) if usage else None,
             )
-            if usage:
-                tokens += usage.input_tokens + usage.output_tokens
-            calls += len(reply.calls)
-            if tokens > self.limits.tokens or calls > self.limits.calls:
+            run.account(usage)
+            tokens = run.usage.input_tokens + run.usage.output_tokens
+            if tokens > self.limits.tokens or run.tool_calls + len(reply.calls) > self.limits.calls:
                 raise LimitExceeded("model token or tool call budget exhausted")
             if reply.calls and tokens >= self.limits.tokens:
                 raise LimitExceeded("no remaining budget to consume tool results")
@@ -172,20 +187,24 @@ class Agent:
                 return reply.text
             if step + 1 == self.limits.turns:
                 break  # No side effects if the model cannot receive another result.
-            turn.extend(await self._tools(reply.calls, registry, offered, emit))
+            turn.extend(await self._tools(reply.calls, registry, offered, run))
         raise LimitExceeded("turn budget exhausted")
 
-    async def _tools(self, calls, registry, offered, emit):
+    async def _tools(self, calls, registry, offered, run):
+        emit = run.emit
         gate = asyncio.Semaphore(self.limits.parallel)
 
         async def execute(call):
             async with gate:
                 start = time.perf_counter()
                 name = call.name if call.name in offered else "<unknown>"
+                run.tool_calls += 1
                 emit("tool.started", name=name)
                 ok, result = await registry.invoke(
                     call, offered, self.approve, self.limits.tool_seconds
                 )
+                if not ok:
+                    run.tool_errors += 1
                 cut = len(result) > self.limits.result_chars
                 emit(
                     "tool.finished",
