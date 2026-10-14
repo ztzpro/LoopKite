@@ -22,7 +22,11 @@ class Tool:
     parallel: bool = False  # Only independent, read-only calls may opt in.
 
     def schema(self):
-        return {"name": self.name, "description": self.description, "parameters": self.parameters}
+        return {
+            "name": self.name,
+            "description": self.description,
+            "parameters": deepcopy(self.parameters),
+        }
 
 
 def fields(**properties):
@@ -36,6 +40,16 @@ def fields(**properties):
 
 def terms(text):
     return set(re.findall(r"[a-z0-9]+|[\u3400-\u9fff]", text.lower()))
+
+
+@dataclass(frozen=True, slots=True)
+class ToolOutcome:
+    status: str
+    text: str
+
+    @property
+    def ok(self):
+        return self.status == "ok"
 
 
 class Registry:
@@ -98,23 +112,33 @@ class Registry:
         return registry, visible
 
     async def invoke(self, call: Call, offered, approve, timeout):
-        if call.name not in offered:
-            return False, "tool not available"
+        """Compatibility interface for callers that only need a success flag."""
+        outcome = await self.dispatch(call, offered, approve, timeout)
+        return outcome.ok, outcome.text
+
+    async def dispatch(
+        self, call: Call, offered, approve, timeout, *, before_tool=None
+    ) -> ToolOutcome:
+        if call.name not in offered or call.name not in self.entries:
+            return ToolOutcome("unavailable", "tool not available")
         tool = self.entries[call.name]
-        if not isinstance(call.arguments, dict) or not self.validators[call.name].is_valid(
-            call.arguments
-        ):
-            return False, "invalid arguments"
+        args = deepcopy(call.arguments)
+        if not isinstance(args, dict) or not self.validators[call.name].is_valid(args):
+            return ToolOutcome("invalid", "invalid arguments")
         try:
             async with asyncio.timeout(timeout):
-                if tool.approval and (approve is None or not await approve(deepcopy(call))):
-                    return False, "permission denied"
-                value = await tool.execute(**deepcopy(call.arguments))
-                return True, value if isinstance(value, str) else json.dumps(
-                    value, ensure_ascii=False
-                )
+                # A policy hook may deny even read-only tools. It never replaces approval.
+                request = Call(call.id, call.name, args)
+                if before_tool is not None and await before_tool(deepcopy(request)) is not True:
+                    return ToolOutcome("blocked", "blocked by policy")
+                if tool.approval and (
+                    approve is None or await approve(deepcopy(request)) is not True
+                ):
+                    return ToolOutcome("denied", "permission denied")
+                value = await tool.execute(**args)
+                text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+                return ToolOutcome("ok", text)
         except TimeoutError:
-            return False, "tool timeout"
+            return ToolOutcome("timeout", "tool timeout")
         except Exception as exc:  # noqa: BLE001 - isolate untrusted plugin failures
-            # Arbitrary provider/OS exceptions can contain sensitive arguments or paths.
-            return False, f"tool failed: {type(exc).__name__}"
+            return ToolOutcome("error", f"tool failed: {type(exc).__name__}")

@@ -9,6 +9,7 @@ from dataclasses import asdict, dataclass
 
 from loopkite_ai import Message, Model, ProtocolError
 
+from .execution import execute_tools
 from .lifecycle import Events, Observer, Run, RunResult
 from .registry import Registry
 from .session import Store, window
@@ -49,6 +50,7 @@ class Agent:
         system="",
         limits=Limits(),
         approve=None,
+        before_tool=None,
         observe: Callable[[dict], None] | None = None,
     ):
         self.model = model
@@ -56,6 +58,7 @@ class Agent:
         self.system = system
         self.limits = limits
         self.approve = approve
+        self.before_tool = before_tool
         self.observe = observe
         self._events = Events()
         self._idle = asyncio.Event()
@@ -214,50 +217,20 @@ class Agent:
             if reply.calls:
                 if step + 1 == self.limits.turns:
                     break  # No side effects without another request to consume results.
-                turn.extend(await self._tools(reply.calls, registry, offered, run))
+                turn.extend(
+                    await execute_tools(
+                        reply.calls,
+                        registry,
+                        offered,
+                        run,
+                        self.limits,
+                        self.approve,
+                        self.before_tool,
+                    )
+                )
             emit("turn.finished", step=step, calls=len(reply.calls))
             if not reply.calls and not self._steering and not self._followups:
                 return reply.text
             if tokens >= self.limits.tokens:
                 raise LimitExceeded("no token budget for another request")
         raise LimitExceeded("turn budget exhausted")
-
-    async def _tools(self, calls, registry, offered, run):
-        emit = run.emit
-        gate = asyncio.Semaphore(self.limits.parallel)
-
-        async def execute(call):
-            async with gate:
-                start = time.perf_counter()
-                name = call.name if call.name in offered else "<unknown>"
-                run.tool_calls += 1
-                emit("tool.started", name=name)
-                ok, result = await registry.invoke(
-                    call, offered, self.approve, self.limits.tool_seconds
-                )
-                if not ok:
-                    run.tool_errors += 1
-                cut = len(result) > self.limits.result_chars
-                emit(
-                    "tool.finished",
-                    name=name,
-                    seconds=time.perf_counter() - start,
-                    ok=ok,
-                    truncated=cut,
-                )
-                if cut:
-                    result = result[: self.limits.result_chars] + "\n[truncated]"
-                if not ok:
-                    result = "Error: " + result
-                return Message("tool", result, call_id=call.id)
-
-        if all(
-            c.name in offered
-            and registry.entries[c.name].parallel
-            and not registry.entries[c.name].approval
-            for c in calls
-        ):
-            async with asyncio.TaskGroup() as group:
-                jobs = [group.create_task(execute(c)) for c in calls]
-            return [job.result() for job in jobs]
-        return [await execute(c) for c in calls]
