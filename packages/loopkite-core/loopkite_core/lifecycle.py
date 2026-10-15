@@ -25,6 +25,7 @@ class RunResult:
     tool_errors: int
     usage: Usage | None
     elapsed: float
+    retries: int
 
 
 class Events:
@@ -63,6 +64,7 @@ class Run:
         self.tool_errors = 0
         self.usage = Usage()
         self.missing_usage = 0
+        self.retries = 0
 
     def emit(self, kind, **data):
         self.sequence += 1
@@ -98,4 +100,5 @@ class Run:
             self.tool_errors,
             None if self.missing_usage else self.usage,
             perf_counter() - self.started,
+            self.retries,
         )

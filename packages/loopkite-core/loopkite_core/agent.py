@@ -1,7 +1,7 @@
 """The loop owns control flow. Applications supply the model, capabilities and sinks."""
 
 import asyncio
-import time
+import math
 from collections import deque
 from collections.abc import Callable
 from contextvars import ContextVar
@@ -10,6 +10,7 @@ from dataclasses import asdict, dataclass
 from loopkite_ai import Message, Model, ProtocolError
 
 from .execution import execute_tools
+from .inference import request
 from .lifecycle import Events, Observer, Run, RunResult
 from .registry import Registry
 from .session import Store, window
@@ -32,10 +33,18 @@ class Limits:
     model_seconds: float = 90
     tool_seconds: float = 30
     pending_messages: int = 32
+    retries: int = 0
+    run_seconds: float | None = None
 
     def __post_init__(self):
-        if min(asdict(self).values()) <= 0:
-            raise ValueError("limits must be positive")
+        for name, value in asdict(self).items():
+            if name == "run_seconds" and value is None:
+                continue
+            if name.endswith("_seconds"):
+                if not math.isfinite(value) or value <= 0:
+                    raise ValueError(f"{name} must be finite and positive")
+            elif type(value) is not int or value < (0 if name == "retries" else 1):
+                raise ValueError(f"invalid limit: {name}")
 
 
 class Agent:
@@ -131,7 +140,8 @@ class Agent:
             run.emit("run.started")
             turn = [Message("user", prompt)]
             try:
-                text = await self._loop(turn, run, on_text)
+                async with asyncio.timeout(self.limits.run_seconds):
+                    text = await self._loop(turn, run, on_text)
             finally:
                 self._accepting = False
                 self.clear_pending()
@@ -146,6 +156,7 @@ class Agent:
                 tool_calls=run.tool_calls,
                 tool_errors=run.tool_errors,
                 missing_usage=run.missing_usage,
+                retries=run.retries,
             )
             return result
         except asyncio.CancelledError:
@@ -181,29 +192,9 @@ class Agent:
                 emit("input.applied", source="follow_up", count=1, step=step)
             offered = frozenset(visible)
             schemas = [registry.entries[name].schema() for name in sorted(offered)]
-            emit("model.started", step=step, tools=len(offered))
-            start = time.perf_counter()
-            seen_text = False
-
-            def forward(text, start=start):
-                nonlocal seen_text
-                if not seen_text:
-                    emit("model.first_token", seconds=time.perf_counter() - start)
-                    seen_text = True
-                on_text(text)
-
-            async with asyncio.timeout(self.limits.model_seconds):
-                reply = await self.model.complete(
-                    [*prefix, *history, *turn], schemas, on_text=forward if on_text else None
-                )
-            usage = reply.usage
-            emit(
-                "model.finished",
-                step=step,
-                seconds=time.perf_counter() - start,
-                usage=asdict(usage) if usage else None,
+            reply = await request(
+                self.model, [*prefix, *history, *turn], schemas, self.limits, run, on_text
             )
-            run.account(usage)
             tokens = run.usage.input_tokens + run.usage.output_tokens
             if tokens > self.limits.tokens or run.tool_calls + len(reply.calls) > self.limits.calls:
                 raise LimitExceeded("model token or tool call budget exhausted")

@@ -7,8 +7,9 @@ from contextlib import AsyncExitStack
 from pathlib import Path
 
 import httpx
+from loopkite_ai import ModelBusy
 from loopkite_ai.config import configured
-from loopkite_core import Agent, LimitExceeded, Store
+from loopkite_core import Agent, LimitExceeded, Limits, Store
 from loopkite_core.plugins import Plugin, compose, installed
 from loopkite_core.tasks import workers
 from loopkite_rag import KnowledgeBase
@@ -23,6 +24,10 @@ def parser():
     p.add_argument("--store", type=Path, help="opt in to plaintext session storage")
     p.add_argument("--session", default="main")
     p.add_argument("--trace", type=Path, help="append content-free runtime events as JSONL")
+    p.add_argument(
+        "--retries", type=int, default=0, help="shared retry budget for explicit busy responses"
+    )
+    p.add_argument("--deadline", type=float, help="total task limit in seconds")
     p.add_argument("--workers", action="store_true")
     p.add_argument("--plugin", help="trusted installed loopkite.plugins entry point")
     p.add_argument("--document", action="append", default=[], type=Path)
@@ -82,6 +87,7 @@ async def serve(args):
             return Agent(
                 model,
                 store=store,
+                limits=Limits(retries=args.retries, run_seconds=args.deadline),
                 rank_tools=rank_tools,
                 branch=branch,
                 approve=approve,
@@ -128,7 +134,7 @@ async def serve(args):
             try:
                 await agent.run(text, on_text=lambda s: print(s, end="", flush=True))
                 print()
-            except (ValueError, LimitExceeded, TimeoutError, httpx.HTTPError) as exc:
+            except (ValueError, LimitExceeded, ModelBusy, TimeoutError, httpx.HTTPError) as exc:
                 print(f"\nRun failed: {type(exc).__name__}", file=sys.stderr)
 
 
@@ -139,7 +145,7 @@ def main():
         p.error("provide both --mcp-url and --allow-tool")
     try:
         asyncio.run(serve(args))
-    except (ValueError, LookupError, OSError, LimitExceeded, httpx.HTTPError) as exc:
+    except (ValueError, LookupError, OSError, LimitExceeded, ModelBusy, httpx.HTTPError) as exc:
         p.error(str(exc))
     except KeyboardInterrupt:
         sys.exit(130)

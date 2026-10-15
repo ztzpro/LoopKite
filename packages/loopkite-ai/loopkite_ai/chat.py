@@ -1,11 +1,35 @@
 """Chat Completions transport with strict assembly of streamed tool requests."""
 
 import json
+import math
+from email.utils import parsedate_to_datetime
+from time import time
 from urllib.parse import urlsplit
 
 import httpx
 
 from . import Call, Reply, Usage
+
+
+class ModelBusy(RuntimeError):
+    """The provider refused the request before streaming or returning any content."""
+
+    def __init__(self, retry_after: float | None = None):
+        super().__init__("model service busy")
+        self.retry_after = retry_after
+
+
+def _delay(value):
+    if not value:
+        return None
+    try:
+        seconds = float(value)
+    except ValueError:
+        try:
+            seconds = parsedate_to_datetime(value).timestamp() - time()
+        except (ValueError, OverflowError, OSError):
+            return None
+    return max(0.0, seconds) if math.isfinite(seconds) else None
 
 
 class ProtocolError(ValueError):
@@ -117,6 +141,11 @@ class ChatModel:
     async def _request(self, client, body, on_text):
         output = _Assembly(on_text)
         async with client.stream("POST", self.url, headers=self.headers, json=body) as response:
+            if (
+                response.status_code in (429, 503)
+                and response.headers.get("x-should-retry") != "false"
+            ):
+                raise ModelBusy(_delay(response.headers.get("retry-after")))
             response.raise_for_status()
             if "text/event-stream" in response.headers.get("content-type", ""):
                 async for line in response.aiter_lines():

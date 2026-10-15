@@ -75,6 +75,16 @@ class DemoModel:
         return Reply(text)
 
 
-from .chat import ChatModel, ProtocolError
+from .chat import ChatModel, ModelBusy, ProtocolError
 
-__all__ = ["Call", "ChatModel", "DemoModel", "Message", "Model", "ProtocolError", "Reply", "Usage"]
+__all__ = [
+    "Call",
+    "ChatModel",
+    "DemoModel",
+    "Message",
+    "Model",
+    "ModelBusy",
+    "ProtocolError",
+    "Reply",
+    "Usage",
+]
