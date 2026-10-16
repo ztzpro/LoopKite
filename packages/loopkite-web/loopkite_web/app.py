@@ -1,8 +1,8 @@
 """One local user, bounded in-memory sessions, no upload or shell endpoints."""
 
-import asyncio
 import json
 from collections import OrderedDict
+from contextlib import aclosing
 from pathlib import Path
 from uuid import uuid4
 
@@ -72,37 +72,20 @@ def create_app(model, *, plugins=(), demo=False):
         active.add(key)
 
         async def stream():
-            queue = asyncio.Queue()
             events = []
-
-            def observe(event):
-                events.append(event)
-                queue.put_nowait(event)
-
-            async def generate():
-                try:
-                    answer = await agent.run(
-                        prompt.text,
-                        on_text=lambda s: queue.put_nowait({"event": "delta", "text": s}),
-                    )
-                    queue.put_nowait({"event": "answer", "text": answer})
-                except Exception as exc:  # noqa: BLE001 - never expose endpoint or document details
-                    queue.put_nowait({"event": "error", "type": type(exc).__name__})
-                finally:
-                    queue.put_nowait(None)
-
-            agent.observe = observe
-            task = asyncio.create_task(generate())
             try:
                 yield _sse({"event": "session", "id": key})
-                while (item := await queue.get()) is not None:
-                    yield _sse(item)
+                try:
+                    async with aclosing(agent.stream(prompt.text)) as frames:
+                        async for frame in frames:
+                            if frame["event"] not in {"delta", "answer"}:
+                                events.append(frame)
+                            yield _sse(frame)
+                except Exception as exc:  # noqa: BLE001 - only expose error types over HTTP
+                    yield _sse({"event": "error", "type": type(exc).__name__})
                 yield _sse({"event": "report", "metrics": report(events)})
             finally:
-                task.cancel()
                 active.discard(key)
-                agent.observe = None
-                await asyncio.gather(task, return_exceptions=True)
 
         return StreamingResponse(stream(), media_type="text/event-stream")
 

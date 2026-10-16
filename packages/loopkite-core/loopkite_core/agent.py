@@ -3,7 +3,7 @@
 import asyncio
 import math
 from collections import deque
-from collections.abc import Callable
+from collections.abc import AsyncGenerator, Callable
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass
 
@@ -123,6 +123,34 @@ class Agent:
     async def run(self, prompt: str, *, on_text=None, parent_id=None) -> str:
         result = await self.run_detailed(prompt, on_text=on_text, parent_id=parent_id)
         return result.text
+
+    async def stream(self, prompt: str, *, parent_id=None) -> AsyncGenerator[dict, None]:
+        """Yield trace events and private text frames. Close explicitly when stopping early."""
+        queue = asyncio.Queue()
+
+        async def produce():
+            unsubscribe = self.subscribe(queue.put_nowait)
+            try:
+                result = await self.run_detailed(
+                    prompt,
+                    parent_id=parent_id,
+                    on_text=lambda text: queue.put_nowait({"event": "delta", "text": text}),
+                )
+                queue.put_nowait({"event": "answer", "text": result.text})
+            finally:
+                unsubscribe()
+                queue.put_nowait(None)
+
+        task = asyncio.create_task(produce())
+        try:
+            while (event := await queue.get()) is not None:
+                yield event
+            # The lifecycle has been drained; surface the original exception to the consumer.
+            await task
+        finally:
+            if not task.done():
+                task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
 
     async def run_detailed(self, prompt: str, *, on_text=None, parent_id=None) -> RunResult:
         if self.busy:

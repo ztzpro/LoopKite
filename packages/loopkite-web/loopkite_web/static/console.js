@@ -2,7 +2,8 @@ const $ = id => document.getElementById(id);
 let session = null, controller = null;
 const labels = {"run.started":"开始任务", "model.started":"请求模型", "model.first_token":"收到首字",
   "model.finished":"模型返回", "tool.started":"调用工具", "tool.finished":"工具返回",
-  "context.compacted":"压缩历史", "run.finished":"结束任务"};
+  "context.compacted":"压缩历史", "run.finished":"结束任务", "turn.finished":"本轮结束",
+  "model.retrying":"等待重试", "input.applied":"应用追加指令"};
 function node(parent, tag, text, style = "") {
   const el = document.createElement(tag);
   el.className = style;
@@ -54,7 +55,10 @@ function consume(item, output) {
     if (m.usage) $("usage").textContent = `${m.usage.input_tokens} / ${m.usage.output_tokens}`;
   }
   if (labels[item.event]) {
-    const label = labels[item.event] + (item.name ? ` · ${item.name}` : "") + (item.ok === false ? " 失败" : "");
+    const states = {denied:"未批准", blocked:"策略拒绝", timeout:"超时", invalid:"参数无效",
+      error:"失败", cancelled:"已取消", retry:"服务繁忙", unavailable:"工具不可用"};
+    const extra = item.delay != null ? ` · ${item.delay} s` : item.name ? ` · ${item.name}` : "";
+    const label = labels[item.event] + extra + (states[item.status] ? ` · ${states[item.status]}` : "");
     const row = node("events", "li", label);
     const time = document.createElement("time");
     time.textContent = `${(item.elapsed*1000).toFixed(0)} ms`;
