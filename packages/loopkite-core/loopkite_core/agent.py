@@ -47,6 +47,16 @@ class Limits:
                 raise ValueError(f"invalid limit: {name}")
 
 
+@dataclass(frozen=True, slots=True)
+class _Recovery:
+    run_id: str
+    turn: tuple[Message, ...]
+    model: Model
+    store: Store | None
+    branch: str
+    head: str | None
+
+
 class Agent:
     def __init__(
         self,
@@ -73,6 +83,7 @@ class Agent:
         self._idle = asyncio.Event()
         self._idle.set()
         self._active = None
+        self._recovery: _Recovery | None = None
         self._steering: list[Message] = []
         self._followups: deque[Message] = deque()
         self._accepting = False
@@ -152,11 +163,37 @@ class Agent:
                 task.cancel()
             await asyncio.gather(task, return_exceptions=True)
 
+    @property
+    def can_resume(self) -> bool:
+        return not self.busy and self._recovery is not None
+
+    def discard_recovery(self):
+        self._recovery = None
+
+    async def resume(self, *, on_text=None) -> str:
+        """Finish a failed post-tool request without giving the model tools again."""
+        point = self._recovery
+        if self.busy or point is None:
+            raise RuntimeError("no interrupted model request to resume")
+        if (
+            point.model is not self.model
+            or point.store is not self.store
+            or point.branch != self.branch
+            or point.head != self.head
+        ):
+            raise RuntimeError("restore the original model and session before resuming")
+        result = await self._execute(list(point.turn), on_text, resumed_from=point.run_id)
+        return result.text
+
     async def run_detailed(self, prompt: str, *, on_text=None, parent_id=None) -> RunResult:
-        if self.busy:
-            raise RuntimeError("use separate agents for concurrent sessions")
         if not prompt.strip():
             raise ValueError("empty prompt")
+        return await self._execute([Message("user", prompt)], on_text, parent_id=parent_id)
+
+    async def _execute(self, turn, on_text, *, parent_id=None, resumed_from=None):
+        if self.busy:
+            raise RuntimeError("use separate agents for concurrent sessions")
+        self.discard_recovery()
         run = Run(
             parent_id or current_run.get(), lambda event: self._events.publish(event, self.observe)
         )
@@ -165,11 +202,12 @@ class Agent:
         token = current_run.set(run.run_id)
         try:
             self._accepting = True
-            run.emit("run.started")
-            turn = [Message("user", prompt)]
             try:
+                run.emit("run.started", resumed_from=resumed_from)
+                if self.store:
+                    self.store.require_head(self.branch, self.head)
                 async with asyncio.timeout(self.limits.run_seconds):
-                    text = await self._loop(turn, run, on_text)
+                    text = await self._loop(turn, run, on_text, final_only=resumed_from is not None)
             finally:
                 self._accepting = False
                 self.clear_pending()
@@ -191,17 +229,29 @@ class Agent:
             run.emit("run.finished", status="cancelled")
             raise
         except Exception as exc:
-            run.emit("run.finished", status="error", error=type(exc).__name__)
+            run.emit(
+                "run.finished",
+                status="error",
+                error=type(exc).__name__,
+                resumable=self._recovery is not None,
+            )
             raise
         finally:
             current_run.reset(token)
             self._active = None
             self._idle.set()
 
-    async def _loop(self, turn, run, on_text):
+    async def _loop(self, turn, run, on_text, *, final_only):
         emit = run.emit
-        registry, visible = self.registry.for_run()
+        registry, visible = (Registry(), set()) if final_only else self.registry.for_run()
         prefix = [Message("system", self.system)] if self.system else []
+        if final_only:
+            prefix.append(
+                Message(
+                    "system",
+                    "Finish from the available evidence only. No further tools are available.",
+                )
+            )
         history, dropped = window(self._turns, self.limits.history_chars)
         if dropped:
             emit("context.compacted", turns=dropped)
@@ -220,9 +270,20 @@ class Agent:
                 emit("input.applied", source="follow_up", count=1, step=step)
             offered = frozenset(visible)
             schemas = [registry.entries[name].schema() for name in sorted(offered)]
-            reply = await request(
-                self.model, [*prefix, *history, *turn], schemas, self.limits, run, on_text
-            )
+            try:
+                reply = await request(
+                    self.model, [*prefix, *history, *turn], schemas, self.limits, run, on_text
+                )
+            except Exception:
+                # Only completed tool batches qualify. No checkpoint while tools are in flight,
+                # on cancellation, after failed persistence or on an ordinary initial prompt.
+                if turn[-1].role == "tool":
+                    self._recovery = _Recovery(
+                        run.run_id, tuple(turn), self.model, self.store, self.branch, self.head
+                    )
+                raise
+            if final_only and reply.calls:
+                raise ProtocolError("tools are disabled while resuming")
             tokens = run.usage.input_tokens + run.usage.output_tokens
             if tokens > self.limits.tokens or run.tool_calls + len(reply.calls) > self.limits.calls:
                 raise LimitExceeded("model token or tool call budget exhausted")
@@ -236,6 +297,8 @@ class Agent:
             if reply.calls:
                 if step + 1 == self.limits.turns:
                     break  # No side effects without another request to consume results.
+                if self.store:
+                    self.store.require_head(self.branch, self.head)
                 turn.extend(
                     await execute_tools(
                         reply.calls,

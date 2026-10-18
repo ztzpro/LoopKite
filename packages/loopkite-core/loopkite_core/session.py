@@ -19,6 +19,11 @@ def _decode(raw):
     ]
 
 
+class SessionConflict(RuntimeError):
+    def __init__(self):
+        super().__init__("session moved; reload before continuing")
+
+
 class Store:
     """Local plaintext store. Use distinct namespaces for unrelated trust domains."""
 
@@ -38,6 +43,15 @@ class Store:
 
     def connect(self):
         return sqlite3.connect(self.path, timeout=5)
+
+    def require_head(self, branch, expected):
+        """Fail fast before external work; append still performs the atomic final check."""
+        with closing(self.connect()) as db:
+            row = db.execute(
+                "SELECT head FROM heads WHERE scope=? AND branch=?", (self.scope, branch)
+            ).fetchone()
+        if (row[0] if row else None) != expected:
+            raise SessionConflict()
 
     def checkout(self, branch):
         with closing(self.connect()) as db:
@@ -68,7 +82,7 @@ class Store:
                 (key, self.scope, branch, parent),
             )
             if not cursor.rowcount:
-                raise RuntimeError("session moved; reload before continuing")
+                raise SessionConflict()
             db.execute("INSERT INTO turns VALUES(?,?,?,?)", (key, self.scope, parent, payload))
         return key
 

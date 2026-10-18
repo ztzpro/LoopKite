@@ -9,7 +9,7 @@ from pathlib import Path
 import httpx
 from loopkite_ai import ModelBusy
 from loopkite_ai.config import configured
-from loopkite_core import Agent, LimitExceeded, Limits, Store
+from loopkite_core import Agent, LimitExceeded, Limits, SessionConflict, Store
 from loopkite_core.plugins import Plugin, compose, installed
 from loopkite_core.tasks import workers
 from loopkite_rag import KnowledgeBase
@@ -95,11 +95,14 @@ async def serve(args):
                 **compose(plugins),
             )
 
+        def output(chunk):
+            print(chunk, end="", flush=True)
+
         agent = build()
         if args.prompt is not None:
             print(await agent.run(args.prompt))
             return
-        print("LoopKite · /tools  /fork NAME  /switch NAME  /remember LABEL TEXT  /quit")
+        print("LoopKite · /tools  /resume  /fork NAME  /switch NAME  /remember LABEL TEXT  /quit")
         while True:
             try:
                 text = (await asyncio.to_thread(input, f"{branch} › ")).strip()
@@ -132,10 +135,25 @@ async def serve(args):
                 agent = build()
                 continue
             try:
-                await agent.run(text, on_text=lambda s: print(s, end="", flush=True))
+                if text == "/resume":
+                    if not agent.can_resume:
+                        print("No interrupted answer in this session.")
+                        continue
+                    await agent.resume(on_text=output)
+                else:
+                    await agent.run(text, on_text=output)
                 print()
-            except (ValueError, LimitExceeded, ModelBusy, TimeoutError, httpx.HTTPError) as exc:
+            except (
+                ValueError,
+                LimitExceeded,
+                SessionConflict,
+                ModelBusy,
+                TimeoutError,
+                httpx.HTTPError,
+            ) as exc:
                 print(f"\nRun failed: {type(exc).__name__}", file=sys.stderr)
+                if agent.can_resume:
+                    print("Use /resume to answer from completed results, without tools.")
 
 
 def main():
@@ -145,7 +163,15 @@ def main():
         p.error("provide both --mcp-url and --allow-tool")
     try:
         asyncio.run(serve(args))
-    except (ValueError, LookupError, OSError, LimitExceeded, ModelBusy, httpx.HTTPError) as exc:
+    except (
+        ValueError,
+        LookupError,
+        OSError,
+        LimitExceeded,
+        SessionConflict,
+        ModelBusy,
+        httpx.HTTPError,
+    ) as exc:
         p.error(str(exc))
     except KeyboardInterrupt:
         sys.exit(130)
