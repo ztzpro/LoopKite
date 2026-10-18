@@ -36,6 +36,15 @@ class ProtocolError(ValueError):
     """No tools may execute on a partial or inconsistent reply."""
 
 
+def _unique_fields(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ProtocolError("duplicate key in tool arguments")
+        result[key] = value
+    return result
+
+
 def _encode(item):
     result = {"role": item.role, "content": item.text}
     if item.call_id:
@@ -96,7 +105,8 @@ class _Assembly:
         for index in sorted(self.parts):
             key, name, raw = self.parts[index]
             try:
-                args = json.loads(raw)
+                args = json.loads(raw, object_pairs_hook=_unique_fields)
+                json.dumps(args, allow_nan=False)
             except ValueError as exc:
                 raise ProtocolError("invalid tool arguments") from exc
             if not key or not name or key in ids or not isinstance(args, dict):

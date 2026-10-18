@@ -289,10 +289,6 @@ class Agent:
                 raise LimitExceeded("model token or tool call budget exhausted")
             if reply.calls and tokens >= self.limits.tokens:
                 raise LimitExceeded("no remaining budget to consume tool results")
-            if any(not c.id or not c.name for c in reply.calls):
-                raise ProtocolError("missing tool call id or name")
-            if len({c.id for c in reply.calls}) != len(reply.calls):
-                raise ProtocolError("duplicate tool call id")
             turn.append(Message("assistant", reply.text, reply.calls))
             if reply.calls:
                 if step + 1 == self.limits.turns:
@@ -311,6 +307,8 @@ class Agent:
                     )
                 )
             emit("turn.finished", step=step, calls=len(reply.calls))
+            # Deliver any pending cancellation or steering before deciding to commit.
+            await asyncio.sleep(0)
             if not reply.calls and not self._steering and not self._followups:
                 return reply.text
             if tokens >= self.limits.tokens:

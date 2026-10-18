@@ -135,6 +135,9 @@ class Registry:
                     approve is None or await approve(deepcopy(request)) is not True
                 ):
                     return ToolOutcome("denied", "permission denied")
+                # Synchronous observers/approval callbacks can request cancellation without
+                # suspending. Deliver it before entering the potentially mutating operation.
+                await asyncio.sleep(0)
                 value = await tool.execute(**args)
                 text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
                 return ToolOutcome("ok", text)
