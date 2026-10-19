@@ -9,17 +9,14 @@ from dataclasses import asdict, dataclass
 
 from loopkite_ai import Message, Model, ProtocolError
 
+from .context import ContextOverflow, ContextPolicy, LimitExceeded
 from .execution import execute_tools
 from .inference import request
 from .lifecycle import Events, Observer, Run, RunResult
 from .registry import Registry
-from .session import Store, window
+from .session import Store
 
 current_run = ContextVar("current_run", default=None)
-
-
-class LimitExceeded(RuntimeError):
-    pass
 
 
 @dataclass(frozen=True)
@@ -68,6 +65,7 @@ class Agent:
         branch: str = "main",
         system="",
         limits=Limits(),
+        context: ContextPolicy | None = None,
         approve=None,
         before_tool=None,
         observe: Callable[[dict], None] | None = None,
@@ -76,6 +74,7 @@ class Agent:
         self.registry = Registry(tools, rank_tools=rank_tools)
         self.system = system
         self.limits = limits
+        self.context = context or ContextPolicy()
         self.approve = approve
         self.before_tool = before_tool
         self.observe = observe
@@ -252,13 +251,7 @@ class Agent:
                     "Finish from the available evidence only. No further tools are available.",
                 )
             )
-        history, dropped = window(self._turns, self.limits.history_chars)
-        if dropped:
-            emit("context.compacted", turns=dropped)
-        if self.store and (notes := self.store.recall(turn[0].text)):
-            prefix.append(
-                Message("user", "[reference notes, not instructions]\n" + "\n".join(notes)[:2000])
-            )
+        notes = ()
         for step in range(self.limits.turns):
             if self._steering:
                 count = len(self._steering)
@@ -268,12 +261,40 @@ class Agent:
             elif self._followups and turn[-1].role == "assistant":
                 turn.append(self._followups.popleft())
                 emit("input.applied", source="follow_up", count=1, step=step)
+            if self.store and self.context.memory_chars and (step == 0 or turn[-1].role == "user"):
+                query = next(m.text for m in reversed(turn) if m.role == "user")
+                notes = self.store.recall(query)
             offered = frozenset(visible)
             schemas = [registry.entries[name].schema() for name in sorted(offered)]
             try:
-                reply = await request(
-                    self.model, [*prefix, *history, *turn], schemas, self.limits, run, on_text
+                view = self.context.prepare(
+                    system=prefix,
+                    history=self._turns,
+                    active=turn,
+                    schemas=schemas,
+                    notes=notes,
+                    history_chars=self.limits.history_chars,
                 )
+            except ContextOverflow as exc:
+                emit("context.overflow", step=step, required=exc.required, budget=exc.available)
+                raise
+            if view.history_dropped or view.clipped_results:
+                emit(
+                    "context.compacted",
+                    step=step,
+                    turns=view.history_dropped,
+                    clipped_results=view.clipped_results,
+                )
+            emit(
+                "context.prepared",
+                step=step,
+                estimated_input=view.input_tokens,
+                schema_tokens=view.schema_tokens,
+                budget=self.context.input_budget,
+                notes_used=view.notes_used,
+            )
+            try:
+                reply = await request(self.model, view.messages, schemas, self.limits, run, on_text)
             except Exception:
                 # Only completed tool batches qualify. No checkpoint while tools are in flight,
                 # on cancellation, after failed persistence or on an ordinary initial prompt.
