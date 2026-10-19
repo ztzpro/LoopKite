@@ -6,6 +6,8 @@ from dataclasses import asdict, dataclass, replace
 
 from loopkite_ai import Message
 
+from .compaction import Exchange, Summary, excerpts
+
 
 class LimitExceeded(RuntimeError):
     pass
@@ -35,6 +37,7 @@ class ContextView:
     history_dropped: int
     clipped_results: int
     notes_used: int
+    summary_chars: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,10 +47,16 @@ class ContextPolicy:
     window_tokens: int = 32768
     reserve_tokens: int = 4096
     memory_chars: int = 2000
+    summary_chars: int = 1600
     count: Callable[[str], int] = estimate_tokens
 
     def __post_init__(self):
-        for value in (self.window_tokens, self.reserve_tokens, self.memory_chars):
+        for value in (
+            self.window_tokens,
+            self.reserve_tokens,
+            self.memory_chars,
+            self.summary_chars,
+        ):
             if type(value) is not int or value < 0:
                 raise ValueError("context parameters must be nonnegative integers")
         if self.reserve_tokens >= self.window_tokens:
@@ -105,6 +114,7 @@ class ContextPolicy:
         active: Sequence[Message],
         schemas: Sequence[dict],
         notes=(),
+        summary: Summary | None = None,
         history_chars=32000,
     ):
         schema_cost = (
@@ -130,8 +140,12 @@ class ContextPolicy:
                 capacity -= len(note)
                 references.append(msg)
 
+        checkpoint = summary if self.summary_chars and summary else Summary()
+        if not 0 <= checkpoint.covered <= len(history):
+            raise ValueError("invalid summary boundary")
         dropped = len(history)
-        for exchange in reversed(history):
+        for index in range(len(history) - 1, checkpoint.covered - 1, -1):
+            exchange = history[index]
             chars = sum(
                 len(m.text) + sum(len(c.name) + len(_json(c.arguments)) for c in m.calls)
                 for m in exchange
@@ -144,6 +158,23 @@ class ContextPolicy:
             dropped -= 1
             used += cost
             history_chars -= chars
+        notes_used = len(references)
+        summary_size = 0
+        if dropped and self.summary_chars and history_chars >= 96:
+            # Include only the uncovered part of the dropped prefix. Never duplicate kept turns.
+            recent = history[max(checkpoint.covered, dropped - 8) : dropped]
+            pairs = [Exchange.extract(t) for t in recent]
+            capacity = min(history_chars - 48, self.summary_chars)
+            while capacity > 0:
+                body = excerpts(checkpoint.text, pairs, capacity)
+                msg = Message("assistant", "[Earlier conversation; reference only]\n" + body)
+                cost = self._message(msg)
+                if body and used + cost <= self.input_budget:
+                    references.append(msg)
+                    used += cost
+                    summary_size = len(body)
+                    break
+                capacity //= 2
         suffix = [m for exchange in history[dropped:] for m in exchange]
         return ContextView(
             [*system, *references, *suffix, *current],
@@ -151,5 +182,6 @@ class ContextPolicy:
             schema_cost,
             dropped,
             clipped,
-            len(references),
+            notes_used,
+            summary_size,
         )

@@ -1,4 +1,5 @@
 from .agent import Agent, Limits
+from .compaction import Exchange, Summary
 from .context import ContextOverflow, ContextPolicy, ContextView, LimitExceeded, estimate_tokens
 from .lifecycle import RunResult
 from .registry import Registry, Tool, fields
@@ -9,12 +10,14 @@ __all__ = [
     "ContextOverflow",
     "ContextPolicy",
     "ContextView",
+    "Exchange",
     "LimitExceeded",
     "Limits",
     "Registry",
     "RunResult",
     "SessionConflict",
     "Store",
+    "Summary",
     "Tool",
     "estimate_tokens",
     "fields",

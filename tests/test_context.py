@@ -25,7 +25,13 @@ class ContextTest(unittest.IsolatedAsyncioTestCase):
         active = [Message("user", "new")]
         policy = ContextPolicy(window_tokens=500, reserve_tokens=110, count=len)
         view = policy.prepare(system=[], history=[tool, recent], active=active, schemas=[])
-        self.assertEqual(view.messages, recent + active)
+        self.assertEqual(view.messages[1:], recent + active)
+        self.assertIn("Q: past", view.messages[0].text)
+        self.assertNotIn("private", str(view.messages))
+        self.assertFalse(view.messages[0].calls)
+        plain = ContextPolicy(window_tokens=500, reserve_tokens=110, count=len, summary_chars=0)
+        no_summary = plain.prepare(system=[], history=[tool, recent], active=active, schemas=[])
+        self.assertEqual(no_summary.messages, recent + active)
         self.assertEqual(view.history_dropped, 1)
         self.assertLessEqual(view.input_tokens, 390)
 

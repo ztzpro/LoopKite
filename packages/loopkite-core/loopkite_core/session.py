@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from loopkite_ai import Call, Message
 
+from .compaction import Summary
 from .registry import terms
 
 
@@ -37,6 +38,9 @@ class Store:
                     id TEXT PRIMARY KEY, scope TEXT NOT NULL, parent TEXT, payload TEXT NOT NULL);
                 CREATE TABLE IF NOT EXISTS heads (
                     scope TEXT, branch TEXT, head TEXT, PRIMARY KEY(scope, branch));
+                CREATE TABLE IF NOT EXISTS summaries (
+                    scope TEXT, branch TEXT, covered INTEGER NOT NULL, body TEXT NOT NULL,
+                    PRIMARY KEY(scope, branch));
                 CREATE TABLE IF NOT EXISTS notes (
                     scope TEXT, label TEXT, body TEXT, PRIMARY KEY(scope, label));
             """)
@@ -72,6 +76,32 @@ class Store:
             )
             return head, [_decode(data) for (data,) in path]
 
+    def summary(self, branch):
+        with closing(self.connect()) as db:
+            row = db.execute(
+                "SELECT covered,body FROM summaries WHERE scope=? AND branch=?",
+                (self.scope, branch),
+            ).fetchone()
+        return Summary(*row) if row else Summary()
+
+    def save_summary(self, branch, head, previous: Summary, summary: Summary):
+        # Branches can only append. Compare both head and covered prefix to avoid lost updates.
+        with closing(self.connect()) as db, db:
+            db.execute("BEGIN IMMEDIATE")
+            state = db.execute(
+                """
+                SELECT heads.head, COALESCE(summaries.covered, 0) FROM heads
+                LEFT JOIN summaries USING(scope,branch) WHERE scope=? AND branch=?
+            """,
+                (self.scope, branch),
+            ).fetchone()
+            if state != (head, previous.covered):
+                raise SessionConflict()
+            db.execute(
+                "INSERT OR REPLACE INTO summaries VALUES(?,?,?,?)",
+                (self.scope, branch, summary.covered, summary.text),
+            )
+
     def append(self, branch, parent, turn):
         key = uuid4().hex
         payload = json.dumps([asdict(m) for m in turn], ensure_ascii=False)
@@ -94,6 +124,11 @@ class Store:
             )
             if not cursor.rowcount:
                 raise KeyError(source)
+            db.execute(
+                """INSERT INTO summaries SELECT scope,?,covered,body FROM summaries
+                          WHERE scope=? AND branch=?""",
+                (target, self.scope, source),
+            )
 
     def remember(self, label, body):
         with closing(self.connect()) as db, db:

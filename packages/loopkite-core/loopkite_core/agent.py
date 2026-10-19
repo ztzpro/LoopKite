@@ -9,6 +9,7 @@ from dataclasses import asdict, dataclass
 
 from loopkite_ai import Message, Model, ProtocolError
 
+from .compaction import Exchange, Summarizer, Summary, excerpts
 from .context import ContextOverflow, ContextPolicy, LimitExceeded
 from .execution import execute_tools
 from .inference import request
@@ -89,6 +90,46 @@ class Agent:
         self.store = store
         self.branch = branch
         self.head, self._turns = store.checkout(branch) if store else (None, [])
+        self._summary = store.summary(branch) if store else Summary()
+
+    @property
+    def summary(self) -> Summary:
+        return self._summary
+
+    async def compact(
+        self, *, keep_recent: int = 2, summarize: Summarizer | None = None
+    ) -> Summary:
+        """Advance this branch's checkpoint only after a complete, successful summary."""
+        if self.busy or self.can_resume:
+            raise RuntimeError("finish the active or interrupted task before compacting")
+        if type(keep_recent) is not int or keep_recent < 0 or not self.context.summary_chars:
+            raise ValueError("invalid retention or disabled summaries")
+        end = len(self._turns) - keep_recent
+        if end <= self._summary.covered:
+            return self._summary
+        self._active = asyncio.current_task()
+        self._idle = asyncio.Event()
+        try:
+            if self.store:
+                self.store.require_head(self.branch, self.head)
+            new = tuple(Exchange.extract(t) for t in self._turns[self._summary.covered : end])
+            limit = self.context.summary_chars
+            if summarize is None:
+                text = excerpts(self._summary.text, new, limit)
+            else:
+                async with asyncio.timeout(self.limits.model_seconds):
+                    text = await summarize(self._summary.text, new)
+                if not isinstance(text, str) or not text.strip() or len(text) > limit:
+                    raise ValueError("empty or oversized summary")
+            await asyncio.sleep(0)
+            updated = Summary(end, text)
+            if self.store:
+                self.store.save_summary(self.branch, self.head, self._summary, updated)
+            self._summary = updated
+            return updated
+        finally:
+            self._active = None
+            self._idle.set()
 
     @property
     def history(self):
@@ -273,6 +314,7 @@ class Agent:
                     active=turn,
                     schemas=schemas,
                     notes=notes,
+                    summary=self._summary,
                     history_chars=self.limits.history_chars,
                 )
             except ContextOverflow as exc:
@@ -292,6 +334,7 @@ class Agent:
                 schema_tokens=view.schema_tokens,
                 budget=self.context.input_budget,
                 notes_used=view.notes_used,
+                summary_chars=view.summary_chars,
             )
             try:
                 reply = await request(self.model, view.messages, schemas, self.limits, run, on_text)
