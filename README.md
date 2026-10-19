@@ -30,10 +30,25 @@ uv run --no-sync loopkite --demo '/tool calculate {"left":24,"op":"*","right":17
 uv run --no-sync loopkite --demo --store .loopkite/chat.sqlite3
 ```
 
-交互模式可用 `/tools`、`/remember 标签 正文`、`/fork 新分支`、`/switch 分支` 和 `/quit`。后两个分支命令以及记忆需要 `--store`；先完成至少一轮再创建分支。未指定存储时，仅在进程内保留上下文。Web 不使用 CLI 的数据库。
+交互模式可用 `/tools`、`/resume`、`/remember 标签 正文`、`/fork 新分支`、`/switch 分支` 和 `/quit`。后两个分支命令以及记忆需要 `--store`；先完成至少一轮再创建分支。未指定存储时，仅在进程内保留上下文。Web 不使用 CLI 的数据库。
 
 > [!NOTE]
 > 根项目只管理工作区，包位于 `packages/`。修改依赖后重新同步所有成员。只需要通用终端时，可在独立检出中执行 `uv sync --locked --package loopkite-cli`；这不会安装医疗插件。`--no-sync` 使用当前环境，不对其裁剪。
+
+## Agent Core 0.2
+
+```powershell
+uv run --no-sync python examples/agent_core.py
+```
+
+这个示例先算出 `42`，再模拟「工具已经成功，生成回答时服务繁忙」。最后应看到 `Recovered: local-1 executions: 1`：恢复没有再次执行工具。示例在内存中生成虚构回执，不连接外部服务。
+
+- `await agent.run(prompt)` 仍然返回文本。`await agent.run_detailed(prompt)` 另附轮数、重试次数、工具错误数和可用的 Token 统计。
+- `agent.steer(text)` 修正下一轮方向；`agent.follow_up(text)` 等当前问题有了答案后再追问。
+- `agent.stream(prompt)` 返回异步事件流。正文只出现在传给消费者的 `delta` 和 `answer` 帧中，普通运行事件不含正文。
+- `--retries 2 --deadline 90` 为当前智能体指定两次模型繁忙重试和 90 秒运行时限。默认不重试繁忙响应。`/resume` 只在当前交互会话的内存恢复点存在时有效。
+
+详见[运行控制与故障边界](docs/architecture.md#运行控制与故障边界)。
 
 ## 接入模型
 
