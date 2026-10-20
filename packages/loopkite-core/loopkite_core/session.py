@@ -10,7 +10,7 @@ from uuid import uuid4
 from loopkite_ai import Call, Message
 
 from .compaction import Summary
-from .registry import terms
+from .memory import Memory
 
 
 def _decode(raw):
@@ -41,9 +41,8 @@ class Store:
                 CREATE TABLE IF NOT EXISTS summaries (
                     scope TEXT, branch TEXT, covered INTEGER NOT NULL, body TEXT NOT NULL,
                     PRIMARY KEY(scope, branch));
-                CREATE TABLE IF NOT EXISTS notes (
-                    scope TEXT, label TEXT, body TEXT, PRIMARY KEY(scope, label));
             """)
+        self.memory = Memory(self.connect, self.scope)
 
     def connect(self):
         return sqlite3.connect(self.path, timeout=5)
@@ -130,22 +129,14 @@ class Store:
                 (target, self.scope, source),
             )
 
-    def remember(self, label, body):
-        with closing(self.connect()) as db, db:
-            db.execute("INSERT OR REPLACE INTO notes VALUES(?,?,?)", (self.scope, label, body))
+    def remember(self, label, body, *, branch=None, pinned=False, ttl=None):
+        self.memory.remember(label, body, branch=branch, pinned=pinned, ttl=ttl)
 
-    def recall(self, query, limit=3):
-        tokens = terms(query)
-        with closing(self.connect()) as db:
-            notes = db.execute("SELECT label,body FROM notes WHERE scope=?", (self.scope,))
-            matches = [
-                (len(tokens & terms(label + " " + body)), label, body) for label, body in notes
-            ]
-        return [
-            f"{label}: {body}"
-            for score, label, body in sorted(matches, reverse=True)[:limit]
-            if score
-        ]
+    def forget(self, label, *, branch=None):
+        return self.memory.forget(label, branch=branch)
+
+    def recall(self, query, limit=3, *, branch=None):
+        return self.memory.recall(query, limit, branch=branch)
 
 
 def window(turns, budget):

@@ -304,7 +304,7 @@ class Agent:
                 emit("input.applied", source="follow_up", count=1, step=step)
             if self.store and self.context.memory_chars and (step == 0 or turn[-1].role == "user"):
                 query = next(m.text for m in reversed(turn) if m.role == "user")
-                notes = self.store.recall(query)
+                notes = self.store.recall(query, branch=self.branch)
             offered = frozenset(visible)
             schemas = [registry.entries[name].schema() for name in sorted(offered)]
             try:
