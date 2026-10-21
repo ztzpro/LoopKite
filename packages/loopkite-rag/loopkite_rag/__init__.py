@@ -7,9 +7,9 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
-from .vectors import Embeddings, unit
+from .vectors import Embeddings, SemanticRanker, unit
 
-__all__ = ["Chunk", "Embeddings", "Hit", "KnowledgeBase"]
+__all__ = ["Chunk", "Embeddings", "Hit", "KnowledgeBase", "SemanticRanker"]
 
 
 def _tokens(text):

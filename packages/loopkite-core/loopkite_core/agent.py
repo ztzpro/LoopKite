@@ -14,6 +14,7 @@ from .context import ContextOverflow, ContextPolicy, LimitExceeded
 from .execution import execute_tools
 from .inference import request
 from .lifecycle import Events, Observer, Run, RunResult
+from .memory import RankNotes, Recall
 from .registry import Registry
 from .session import Store
 
@@ -62,6 +63,7 @@ class Agent:
         *,
         tools=(),
         rank_tools=None,
+        rank_notes: RankNotes | None = None,
         store: Store | None = None,
         branch: str = "main",
         system="",
@@ -76,6 +78,7 @@ class Agent:
         self.system = system
         self.limits = limits
         self.context = context or ContextPolicy()
+        self.rank_notes = rank_notes
         self.approve = approve
         self.before_tool = before_tool
         self.observe = observe
@@ -292,6 +295,11 @@ class Agent:
                     "Finish from the available evidence only. No further tools are available.",
                 )
             )
+        recall = None
+        if self.store and self.context.memory_chars and self.context.memory_limit:
+            recall = Recall(
+                self.store.memory, self.branch, self.rank_notes, self.context.memory_chars
+            )
         notes = ()
         for step in range(self.limits.turns):
             if self._steering:
@@ -302,9 +310,11 @@ class Agent:
             elif self._followups and turn[-1].role == "assistant":
                 turn.append(self._followups.popleft())
                 emit("input.applied", source="follow_up", count=1, step=step)
-            if self.store and self.context.memory_chars and (step == 0 or turn[-1].role == "user"):
+            if recall:
                 query = next(m.text for m in reversed(turn) if m.role == "user")
-                notes = self.store.recall(query, branch=self.branch)
+                notes = await recall.lookup(
+                    query, emit, step=step, timeout=self.limits.tool_seconds
+                )
             offered = frozenset(visible)
             schemas = [registry.entries[name].schema() for name in sorted(offered)]
             try:

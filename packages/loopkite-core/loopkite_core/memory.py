@@ -1,9 +1,11 @@
 """Explicit host-owned notes. Model text and tool output are never promoted automatically."""
 
+import asyncio
 import math
 import re
 import time
 import unicodedata
+from collections.abc import Awaitable, Callable, Sequence
 from contextlib import closing
 from dataclasses import dataclass
 
@@ -146,3 +148,67 @@ class Memory:
             raise ValueError("negative recall limit")
         matches = lexical(query, self.list_notes(branch=branch))
         return [note.render() for note in matches[:limit]]
+
+
+RankNotes = Callable[[str, Sequence[str]], Awaitable[Sequence[int]]]
+
+
+class Recall:
+    """Rank only visible notes; reuse an unchanged snapshot for one run at most."""
+
+    def __init__(self, memory: Memory, branch: str, ranker: RankNotes | None, char_limit: int):
+        self.memory = memory
+        self.branch = branch
+        self.ranker = ranker
+        self.char_limit = char_limit
+        self._snapshot = None
+        self._matches = ()
+
+    def _eligible(self):
+        return tuple(
+            n
+            for n in self.memory.list_notes(branch=self.branch)
+            if len(n.render()) <= self.char_limit
+        )
+
+    async def lookup(self, query: str, emit, *, step, timeout):
+        visible = self._eligible()
+        if (query, visible) == self._snapshot:
+            return self._matches
+        matches = lexical(query, visible)
+        method = "lexical"
+        candidates = [note for note in visible if not note.pinned]
+        if self.ranker and candidates:
+            try:
+                async with asyncio.timeout(timeout):
+                    order = await self.ranker(query, tuple(n.render() for n in candidates))
+                    if any(type(i) is not int or not 0 <= i < len(candidates) for i in order):
+                        raise ValueError("invalid note index")
+                    ranked = [candidates[i] for i in dict.fromkeys(order)]
+            except Exception:  # noqa: BLE001 - optional rankers must not break lexical retrieval
+                method = "fallback"
+            else:
+                scores = {}
+                for ranking in ([n for n in matches if not n.pinned], ranked):
+                    for position, note in enumerate(ranking, 1):
+                        scores[note] = scores.get(note, 0.0) + 1 / (60 + position)
+                matches = [n for n in matches if n.pinned] + sorted(
+                    scores, key=scores.get, reverse=True
+                )
+                method = "hybrid"
+            # A note might have expired, been forgotten or been shadowed during an await.
+            latest = self._eligible()
+            if latest != visible:
+                visible = latest
+                matches = lexical(query, visible)
+                method = "refreshed"
+        self._snapshot = (query, visible)
+        self._matches = tuple(n.render() for n in matches)
+        emit(
+            "memory.recalled",
+            step=step,
+            method=method,
+            candidates=len(visible),
+            matched=len(matches),
+        )
+        return self._matches
