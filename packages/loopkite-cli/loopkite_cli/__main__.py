@@ -9,12 +9,14 @@ from pathlib import Path
 import httpx
 from loopkite_ai import ModelBusy
 from loopkite_ai.config import configured
-from loopkite_core import Agent, LimitExceeded, Limits, SessionConflict, Store
+from loopkite_core import Agent, ContextPolicy, LimitExceeded, Limits, SessionConflict, Store
 from loopkite_core.plugins import Plugin, compose, installed
 from loopkite_core.tasks import workers
 from loopkite_rag import KnowledgeBase
 from loopkite_tools import arithmetic
 from loopkite_tools.library import library, tool_ranker
+
+from .commands import handle
 
 
 def parser():
@@ -29,6 +31,21 @@ def parser():
     )
     p.add_argument("--deadline", type=float, help="total task limit in seconds")
     p.add_argument("--workers", action="store_true")
+    defaults = ContextPolicy()
+    p.add_argument("--context-tokens", type=int, default=defaults.window_tokens)
+    p.add_argument("--reserve-tokens", type=int, default=defaults.reserve_tokens)
+    p.add_argument(
+        "--memory-limit",
+        type=int,
+        default=defaults.memory_limit,
+        help="maximum recalled notes; zero disables injection",
+    )
+    p.add_argument(
+        "--result-cache-chars",
+        type=int,
+        default=defaults.result_cache_chars,
+        help="enable task-local result paging up to this character capacity",
+    )
     p.add_argument("--plugin", help="trusted installed loopkite.plugins entry point")
     p.add_argument("--document", action="append", default=[], type=Path)
     p.add_argument("--mcp-url", help="trusted Streamable HTTP server")
@@ -48,6 +65,12 @@ async def approve(call):
 
 
 async def serve(args):
+    context = ContextPolicy(
+        window_tokens=args.context_tokens,
+        reserve_tokens=args.reserve_tokens,
+        memory_limit=args.memory_limit,
+        result_cache_chars=args.result_cache_chars,
+    )
     model = configured(demo=args.demo)
     store = Store(args.store, args.plugin or "general") if args.store else None
     branch = args.session
@@ -70,7 +93,11 @@ async def serve(args):
             options = compose(plugins)
             plugins.append(
                 workers(
-                    model, tools=options["tools"], instructions=options["system"], observe=observe
+                    model,
+                    tools=options["tools"],
+                    instructions=options["system"],
+                    observe=observe,
+                    context=context,
                 )
             )
         rank_tools = None
@@ -87,6 +114,7 @@ async def serve(args):
             return Agent(
                 model,
                 store=store,
+                context=context,
                 limits=Limits(retries=args.retries, run_seconds=args.deadline),
                 rank_tools=rank_tools,
                 branch=branch,
@@ -102,7 +130,10 @@ async def serve(args):
         if args.prompt is not None:
             print(await agent.run(args.prompt))
             return
-        print("LoopKite · /tools  /resume  /fork NAME  /switch NAME  /remember LABEL TEXT  /quit")
+        print("LoopKite · /tools  /resume  /compact [N]  /summary  /fork NAME  /switch NAME  /quit")
+        print(
+            "Notes · /remember [--local] [--pin] [--ttl SECONDS] LABEL TEXT  /memory [QUERY]  /forget [--local] LABEL"
+        )
         while True:
             try:
                 text = (await asyncio.to_thread(input, f"{branch} › ")).strip()
@@ -115,15 +146,13 @@ async def serve(args):
             if text == "/tools":
                 print(*agent.registry.entries, sep="\n")
                 continue
-            verb, _, arg = text.partition(" ")
-            if verb in ("/remember", "/switch", "/fork"):
-                if not store or not arg:
+            parts = text.split(maxsplit=1)
+            verb, arg = parts[0], parts[1] if len(parts) == 2 else ""
+            if await handle(agent, verb, arg):
+                continue
+            if verb in ("/switch", "/fork"):
+                if not store or not arg.strip():
                     print("Specify --store and a command argument.")
-                    continue
-                if verb == "/remember":
-                    key, _, value = arg.partition(" ")
-                    if key and value:
-                        store.remember(key, value)
                     continue
                 if verb == "/fork":
                     try:

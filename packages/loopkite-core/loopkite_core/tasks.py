@@ -13,6 +13,7 @@ def workers(
     *,
     tools=(),
     instructions="",
+    context=None,
     concurrency=3,
     observe=None,
     limits=None,
@@ -28,7 +29,14 @@ def workers(
 
     async def delegate(task):
         async with gate:
-            child = Agent(model, tools=tools, system=instructions, limits=limits, observe=observe)
+            child = Agent(
+                model,
+                tools=tools,
+                system=instructions,
+                limits=limits,
+                observe=observe,
+                context=context,
+            )
             return await child.run(task)
 
     return Plugin(
