@@ -16,6 +16,7 @@ from .inference import request
 from .lifecycle import Events, Observer, Run, RunResult
 from .memory import RankNotes, Recall
 from .registry import Registry
+from .results import ResultPages
 from .session import Store
 
 current_run = ContextVar("current_run", default=None)
@@ -287,6 +288,11 @@ class Agent:
     async def _loop(self, turn, run, on_text, *, final_only):
         emit = run.emit
         registry, visible = (Registry(), set()) if final_only else self.registry.for_run()
+        pages = None
+        if self.context.result_cache_chars and not final_only:
+            pages = ResultPages(self.context.result_cache_chars, self.limits.result_chars)
+            registry.register(pages.tool())
+            visible.add("read_result")
         prefix = [Message("system", self.system)] if self.system else []
         if final_only:
             prefix.append(
@@ -378,6 +384,7 @@ class Agent:
                         self.limits,
                         self.approve,
                         self.before_tool,
+                        pages,
                     )
                 )
             emit("turn.finished", step=step, calls=len(reply.calls))

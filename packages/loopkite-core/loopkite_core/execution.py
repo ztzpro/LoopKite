@@ -21,7 +21,7 @@ def _batches(calls, registry, offered):
         yield reads
 
 
-async def execute_tools(calls, registry, offered, run, limits, approve, before_tool):
+async def execute_tools(calls, registry, offered, run, limits, approve, before_tool, pages):
     gate = asyncio.Semaphore(limits.parallel)
 
     async def execute(index, call):
@@ -37,6 +37,7 @@ async def execute_tools(calls, registry, offered, run, limits, approve, before_t
             run.emit("tool.started", **tags)
             status = "error"
             cut = False
+            paged = False
             try:
                 outcome = await registry.dispatch(
                     call, offered, approve, limits.tool_seconds, before_tool=before_tool
@@ -45,7 +46,9 @@ async def execute_tools(calls, registry, offered, run, limits, approve, before_t
                 text = outcome.text
                 cut = len(text) > limits.result_chars
                 if cut:
-                    text = text[: limits.result_chars] + "\n[truncated]"
+                    preview = pages.save(text) if pages and outcome.ok else None
+                    paged = preview is not None
+                    text = preview if paged else text[: limits.result_chars] + "\n[truncated]"
                 if not outcome.ok:
                     text = "Error: " + text
                 return Message("tool", text, call_id=call.id)
@@ -62,6 +65,7 @@ async def execute_tools(calls, registry, offered, run, limits, approve, before_t
                     ok=status == "ok",
                     seconds=perf_counter() - start,
                     truncated=cut,
+                    paged=paged,
                 )
 
     results = []

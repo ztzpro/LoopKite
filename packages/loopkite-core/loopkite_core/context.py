@@ -49,6 +49,7 @@ class ContextPolicy:
     memory_chars: int = 2000
     summary_chars: int = 1600
     memory_limit: int = 3
+    result_cache_chars: int = 0
     count: Callable[[str], int] = estimate_tokens
 
     def __post_init__(self):
@@ -57,6 +58,7 @@ class ContextPolicy:
             self.reserve_tokens,
             self.memory_chars,
             self.memory_limit,
+            self.result_cache_chars,
             self.summary_chars,
         ):
             if type(value) is not int or value < 0:
