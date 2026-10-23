@@ -40,3 +40,43 @@ class MetricsTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(metrics["completed"], 1)
         self.assertIsNotNone(metrics["ttft_s"])
         self.assertIsNone(metrics["usage"])
+
+    def test_context_report_uses_each_requests_own_budget(self):
+        views = [
+            {
+                "event": "context.prepared",
+                "estimated_input": 80,
+                "budget": 100,
+                "notes_used": 2,
+                "summary_chars": 0,
+            },
+            {
+                "event": "context.prepared",
+                "estimated_input": 500,
+                "budget": 1000,
+                "notes_used": 0,
+                "summary_chars": 23,
+            },
+        ]
+        stats = report(
+            [
+                *views,
+                {"event": "context.compacted"},
+                {"event": "tool.finished", "paged": True, "seconds": 0.1, "ok": True},
+            ]
+        )
+        self.assertEqual(
+            stats["context"],
+            {
+                "requests": 2,
+                "peak_fraction": 0.8,
+                "estimated_peak": 500,
+                "compacted_requests": 1,
+                "overflows": 0,
+                "with_notes": 1,
+                "with_summary": 1,
+                "paged_results": 1,
+            },
+        )
+        self.assertIsNone(stats["usage"])
+        self.assertIsNone(report([])["context"]["estimated_peak"])

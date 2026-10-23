@@ -54,6 +54,8 @@ class Rates:
 def report(events, rates: Rates | None = None):
     """Top-level run latency only; token/tool totals include all descendants."""
     runs, calls, models, first = [], [], [], []
+    views = []
+    compactions = overflows = 0
     for e in events:
         match e["event"]:
             case "run.finished" if not e.get("parent_id"):
@@ -62,6 +64,12 @@ def report(events, rates: Rates | None = None):
                 calls.append(e)
             case "model.finished":
                 models.append(e)
+            case "context.prepared":
+                views.append(e)
+            case "context.compacted":
+                compactions += 1
+            case "context.overflow":
+                overflows += 1
             case "model.first_token":
                 first.append(e["seconds"])
     usage = [e["usage"] for e in models if e.get("usage") is not None]
@@ -88,6 +96,18 @@ def report(events, rates: Rates | None = None):
         "tool_seconds": sum(e["seconds"] for e in calls),
         "model_calls": len(models),
         "missing_usage": len(models) - len(usage),
+        "context": {
+            "requests": len(views),
+            "estimated_peak": max((v["estimated_input"] for v in views), default=None),
+            "peak_fraction": max(
+                (v["estimated_input"] / v["budget"] for v in views if v["budget"]), default=None
+            ),
+            "compacted_requests": compactions,
+            "overflows": overflows,
+            "with_notes": sum(v["notes_used"] > 0 for v in views),
+            "with_summary": sum(v["summary_chars"] > 0 for v in views),
+            "paged_results": sum(bool(c.get("paged")) for c in calls),
+        },
         "usage": totals if usage else None,
         "cost": cost,
     }

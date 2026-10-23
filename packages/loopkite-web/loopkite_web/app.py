@@ -24,7 +24,7 @@ class Prompt(BaseModel):
     session: str | None = Field(default=None, pattern="^[a-f0-9]{32}$")
 
 
-def create_app(model, *, plugins=(), demo=False):
+def create_app(model, *, plugins=(), demo=False, context=None):
     app = FastAPI(title="LoopKite", docs_url=None, redoc_url=None)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "[::1]"])
     opts = compose([Plugin("basic", (arithmetic(),)), *plugins])
@@ -66,7 +66,7 @@ def create_app(model, *, plugins=(), demo=False):
         if key not in sessions:
             if len(sessions) >= 32:
                 del sessions[next(k for k in sessions if k not in active)]
-            sessions[key] = Agent(model, **opts)
+            sessions[key] = Agent(model, context=context, **opts)
         sessions.move_to_end(key)
         agent = sessions[key]
         active.add(key)

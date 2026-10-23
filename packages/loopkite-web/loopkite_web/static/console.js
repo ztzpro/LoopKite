@@ -2,7 +2,7 @@ const $ = id => document.getElementById(id);
 let session = null, controller = null;
 const labels = {"run.started":"开始任务", "model.started":"请求模型", "model.first_token":"收到首字",
   "model.finished":"模型返回", "tool.started":"调用工具", "tool.finished":"工具返回",
-  "context.compacted":"压缩历史", "run.finished":"结束任务", "turn.finished":"本轮结束",
+  "context.compacted":"压缩上下文", "context.overflow":"输入超出预算", "run.finished":"结束任务", "turn.finished":"本轮结束",
   "model.retrying":"等待重试", "input.applied":"应用追加指令"};
 function node(parent, tag, text, style = "") {
   const el = document.createElement(tag);
@@ -13,7 +13,7 @@ function node(parent, tag, text, style = "") {
 }
 function clearMetrics() {
   $("events").replaceChildren();
-  for (const id of ["elapsed", "requests", "calls", "usage"]) $(id).textContent = "—";
+  for (const id of ["elapsed", "requests", "calls", "usage", "window", "compact"]) $(id).textContent = "—";
 }
 function example(label, prompt) {
   node("samples", "button", label).onclick = () => {$("prompt").value = prompt; $("prompt").focus();};
@@ -47,11 +47,18 @@ function consume(item, output) {
   if (item.event === "delta") output.textContent += item.text;
   if (item.event === "answer") output.textContent = item.text;
   if (item.event === "error") output.textContent = `运行失败：${item.type}`;
+  if (item.event === "context.prepared") {
+    $("window").textContent = `${item.estimated_input} / ${item.budget}`;
+  }
+  if (item.event === "context.overflow") {
+    $("window").textContent = `${item.required} / ${item.budget}`;
+  }
   if (item.event === "report") {
     const m = item.metrics;
     $("state").textContent = m.completed ? "任务结束" : "任务未完成";
     $("requests").textContent = m.model_calls;
     $("calls").textContent = m.tool_calls;
+    $("compact").textContent = m.context.compacted_requests;
     if (m.usage) $("usage").textContent = `${m.usage.input_tokens} / ${m.usage.output_tokens}`;
   }
   if (labels[item.event]) {
