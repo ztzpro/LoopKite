@@ -86,3 +86,27 @@ class ContextTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(views), 2)
         self.assertTrue(all(e["estimated_input"] <= 1100 and e["schema_tokens"] > 0 for e in views))
         self.assertNotIn("private", str(events))
+
+    async def test_oversized_call_never_starts_side_effect(self):
+        effects, events = [], []
+
+        async def write(text):
+            effects.append(text)
+            return "ok"
+
+        class Model:
+            async def complete(self, *args, **kwargs):
+                return Reply(calls=(Call("a", "write", {"text": "private" * 300}),))
+
+        agent = Agent(
+            Model(),
+            tools=[Tool("write", "write", fields(text="string"), write)],
+            context=ContextPolicy(window_tokens=700, reserve_tokens=100, count=len),
+            observe=events.append,
+        )
+        with self.assertRaises(ContextOverflow):
+            await agent.run("save")
+        self.assertFalse(effects)
+        self.assertFalse(agent.history)
+        self.assertTrue(any(e.get("before_tools") for e in events))
+        self.assertNotIn("private", str(events))

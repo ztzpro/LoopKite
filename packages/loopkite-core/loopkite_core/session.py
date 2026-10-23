@@ -47,14 +47,22 @@ class Store:
     def connect(self):
         return sqlite3.connect(self.path, timeout=5)
 
-    def require_head(self, branch, expected):
-        """Fail fast before external work; append still performs the atomic final check."""
-        with closing(self.connect()) as db:
-            row = db.execute(
-                "SELECT head FROM heads WHERE scope=? AND branch=?", (self.scope, branch)
-            ).fetchone()
-        if (row[0] if row else None) != expected:
+    def _require(self, db, branch, expected, covered):
+        row = db.execute(
+            """
+            SELECT heads.head, COALESCE(summaries.covered, 0) FROM heads
+            LEFT JOIN summaries USING(scope,branch) WHERE scope=? AND branch=?
+        """,
+            (self.scope, branch),
+        ).fetchone()
+        head, progress = row or (None, 0)
+        if head != expected or (covered is not None and progress != covered):
             raise SessionConflict()
+
+    def require_head(self, branch, expected, *, covered=None):
+        """Fail fast before external work; append repeats this check under the write lock."""
+        with closing(self.connect()) as db:
+            self._require(db, branch, expected, covered)
 
     def checkout(self, branch):
         with closing(self.connect()) as db:
@@ -87,31 +95,19 @@ class Store:
         # Branches can only append. Compare both head and covered prefix to avoid lost updates.
         with closing(self.connect()) as db, db:
             db.execute("BEGIN IMMEDIATE")
-            state = db.execute(
-                """
-                SELECT heads.head, COALESCE(summaries.covered, 0) FROM heads
-                LEFT JOIN summaries USING(scope,branch) WHERE scope=? AND branch=?
-            """,
-                (self.scope, branch),
-            ).fetchone()
-            if state != (head, previous.covered):
-                raise SessionConflict()
+            self._require(db, branch, head, previous.covered)
             db.execute(
                 "INSERT OR REPLACE INTO summaries VALUES(?,?,?,?)",
                 (self.scope, branch, summary.covered, summary.text),
             )
 
-    def append(self, branch, parent, turn):
+    def append(self, branch, parent, turn, *, covered=None):
         key = uuid4().hex
         payload = json.dumps([asdict(m) for m in turn], ensure_ascii=False)
         with closing(self.connect()) as db, db:
-            db.execute("INSERT OR IGNORE INTO heads VALUES(?,?,NULL)", (self.scope, branch))
-            cursor = db.execute(
-                "UPDATE heads SET head=? WHERE scope=? AND branch=? AND head IS ?",
-                (key, self.scope, branch, parent),
-            )
-            if not cursor.rowcount:
-                raise SessionConflict()
+            db.execute("BEGIN IMMEDIATE")
+            self._require(db, branch, parent, covered)
+            db.execute("INSERT OR REPLACE INTO heads VALUES(?,?,?)", (self.scope, branch, key))
             db.execute("INSERT INTO turns VALUES(?,?,?,?)", (key, self.scope, parent, payload))
         return key
 

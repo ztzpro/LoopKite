@@ -103,3 +103,25 @@ class SummaryTest(unittest.IsolatedAsyncioTestCase):
         self.assertIn("kept answer", view.messages[0].text)
         self.assertNotIn("sensitive", str(view))
         self.assertGreater(view.summary_chars, 0)
+
+    async def test_old_agent_must_not_replay_compacted_turns(self):
+        writer = Agent(DemoModel(), store=self.store)
+        await writer.run("first")
+        stale = Agent(DemoModel(), store=self.store)
+        await writer.compact(keep_recent=0)
+        with self.assertRaises(SessionConflict):
+            await stale.run("next")
+        self.assertEqual(len(stale.history), 2)
+
+    async def test_compaction_during_request_prevents_stale_commit(self):
+        writer = Agent(DemoModel(), store=self.store)
+        await writer.run("first")
+
+        class Concurrent:
+            async def complete(self, *args, **kwargs):
+                await writer.compact(keep_recent=0)
+                return Reply("obsolete")
+
+        with self.assertRaises(SessionConflict):
+            await Agent(Concurrent(), store=self.store).run("next")
+        self.assertEqual(len(self.store.checkout("main")[1]), 1)

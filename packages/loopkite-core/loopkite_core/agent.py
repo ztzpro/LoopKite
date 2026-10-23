@@ -115,7 +115,7 @@ class Agent:
         self._idle = asyncio.Event()
         try:
             if self.store:
-                self.store.require_head(self.branch, self.head)
+                self.store.require_head(self.branch, self.head, covered=self._summary.covered)
             new = tuple(Exchange.extract(t) for t in self._turns[self._summary.covered : end])
             limit = self.context.summary_chars
             if summarize is None:
@@ -249,14 +249,16 @@ class Agent:
             try:
                 run.emit("run.started", resumed_from=resumed_from)
                 if self.store:
-                    self.store.require_head(self.branch, self.head)
+                    self.store.require_head(self.branch, self.head, covered=self._summary.covered)
                 async with asyncio.timeout(self.limits.run_seconds):
                     text = await self._loop(turn, run, on_text, final_only=resumed_from is not None)
             finally:
                 self._accepting = False
                 self.clear_pending()
             if self.store:
-                self.head = self.store.append(self.branch, self.head, turn)
+                self.head = self.store.append(
+                    self.branch, self.head, turn, covered=self._summary.covered
+                )
             self._turns.append(turn)
             result = run.result(text)
             run.emit(
@@ -373,8 +375,24 @@ class Agent:
             if reply.calls:
                 if step + 1 == self.limits.turns:
                     break  # No side effects without another request to consume results.
+                # Tool arguments alone can overflow the next window. Reserve a marker for
+                # each result before permitting side effects, independent of its actual size.
+                markers = [Message("tool", "[clipped]", call_id=c.id) for c in reply.calls]
+                try:
+                    self.context.prepare(
+                        system=prefix, history=(), active=[*turn, *markers], schemas=schemas
+                    )
+                except ContextOverflow as exc:
+                    emit(
+                        "context.overflow",
+                        step=step,
+                        required=exc.required,
+                        budget=exc.available,
+                        before_tools=True,
+                    )
+                    raise
                 if self.store:
-                    self.store.require_head(self.branch, self.head)
+                    self.store.require_head(self.branch, self.head, covered=self._summary.covered)
                 turn.extend(
                     await execute_tools(
                         reply.calls,
