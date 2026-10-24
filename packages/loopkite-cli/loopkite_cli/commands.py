@@ -1,5 +1,7 @@
 """Host-only commands: never forward note management to the model or its tools."""
 
+import httpx
+from loopkite_ai import DemoModel
 from loopkite_core import Agent
 
 
@@ -33,10 +35,18 @@ async def handle(agent: Agent, verb: str, arg: str) -> bool:
         print(agent.summary.text or "No saved summary.")
     elif verb == "/compact":
         try:
-            summary = await agent.compact(keep_recent=int(arg) if arg else 2)
+            mode, _, tail = arg.partition(" ")
+            use_model = mode == "--model"
+            if use_model and isinstance(agent.model, DemoModel):
+                print("Model summaries require a configured model, not --demo.")
+                return True
+            keep = tail.strip() if use_model else arg
+            summary = await agent.compact(
+                keep_recent=int(keep) if keep else 2, summarize="model" if use_model else None
+            )
             print(f"Summary covers {summary.covered} completed tasks.")
-        except (ValueError, RuntimeError) as exc:
-            print(f"Cannot compact: {exc}")
+        except (ValueError, RuntimeError, TimeoutError, httpx.HTTPError) as exc:
+            print(f"Cannot compact: {type(exc).__name__}. Previous summary unchanged.")
     elif not agent.store:
         print("Use --store PATH to enable notes.")
     elif verb == "/memory":

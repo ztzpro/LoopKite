@@ -6,6 +6,7 @@ from collections import deque
 from collections.abc import AsyncGenerator, Callable
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass
+from typing import Literal
 
 from loopkite_ai import Message, Model, ProtocolError
 
@@ -18,6 +19,7 @@ from .memory import RankNotes, Recall
 from .registry import Registry
 from .results import ResultPages
 from .session import Store
+from .summarize import summarize_model
 
 current_run = ContextVar("current_run", default=None)
 
@@ -101,7 +103,7 @@ class Agent:
         return self._summary
 
     async def compact(
-        self, *, keep_recent: int = 2, summarize: Summarizer | None = None
+        self, *, keep_recent: int = 2, summarize: Summarizer | Literal["model"] | None = None
     ) -> Summary:
         """Advance this branch's checkpoint only after a complete, successful summary."""
         if self.busy or self.can_resume:
@@ -120,6 +122,19 @@ class Agent:
             limit = self.context.summary_chars
             if summarize is None:
                 text = excerpts(self._summary.text, new, limit)
+            elif summarize == "model":
+                run = Run(
+                    current_run.get(), lambda event: self._events.publish(event, self.observe)
+                )
+                async with asyncio.timeout(self.limits.run_seconds):
+                    text = await summarize_model(
+                        self._summary.text,
+                        new,
+                        model=self.model,
+                        policy=self.context,
+                        limits=self.limits,
+                        run=run,
+                    )
             else:
                 async with asyncio.timeout(self.limits.model_seconds):
                     text = await summarize(self._summary.text, new)
