@@ -6,7 +6,7 @@
 
 :star: 如果你喜欢这个项目，欢迎在 GitHub 上给它一颗星。
 
-[快速启动](#快速启动) • [接入模型](#接入模型) • [文档检索](#文档检索) • [评测](#评测) • [架构](docs/architecture.md)
+[快速启动](#快速启动) • [上下文与记忆](#上下文与记忆) • [接入模型](#接入模型) • [文档检索](#文档检索) • [评测](#评测) • [架构](docs/architecture.md)
 
 </div>
 
@@ -35,7 +35,42 @@ uv run --no-sync loopkite --demo --store .loopkite/chat.sqlite3
 > [!NOTE]
 > 根项目只管理工作区，包位于 `packages/`。修改依赖后重新同步所有成员。只需要通用终端时，可在独立检出中执行 `uv sync --locked --package loopkite-cli`；这不会安装医疗插件。`--no-sync` 使用当前环境，不对其裁剪。
 
-## Agent Core 0.2
+## 上下文与记忆
+
+0.3.0 在每次模型请求前重新计算输入预算。历史、会话摘要和长期笔记各自独立：**压缩不删除原始会话，摘要不会自动变成长期记忆**。
+
+```powershell
+uv run --no-sync python examples/context_memory.py
+uv run --no-sync loopkite --demo --store .loopkite/context-demo.sqlite3 --context-tokens 8192 --reserve-tokens 1024
+```
+
+第一行用同一组模拟问答比较两种窗口设置，并检查重开会话后的摘要和笔记范围。第二行启动交互终端，可逐行输入：
+
+```text
+/remember --pin project LoopKite
+/remember --local --ttl 3600 task 只在当前分支可见
+第一条示例消息
+第二条示例消息
+/compact 1
+/summary
+/fork review
+/memory
+/switch main
+/memory
+/forget --local task
+/quit
+```
+
+在新数据库中，`review` 会继承已保存的摘要，但 `/memory` 只能看到共享的 `project`。切回 `main` 后还可看到 `task`。`--demo` 只回显当前消息，不会根据笔记推理。复跑时请换一个未占用的分支名。
+
+- `/compact [N]` 默认保留最近两次任务，较早的问答在本地摘录。`/compact --model [N]` 才使用已配置的模型生成摘要，可能产生外部请求和费用。
+- `/memory [查询]` 列出可见笔记或进行关键词搜索；`/forget 标签` 仅移除共享笔记，`/forget --local 标签` 仅移除当前分支笔记。
+- `--memory-limit 0` 关闭笔记注入。`--result-cache-chars 100000` 为当前任务开启超长工具结果的内存分页。
+- Web 入口同样接受 `--context-tokens` 和 `--reserve-tokens`。右侧的预计输入不是模型服务的计费用量。
+
+完整配置、事件和隐私边界见[上下文与记忆说明](docs/context-memory.md)。
+
+## Agent Core
 
 ```powershell
 uv run --no-sync python examples/agent_core.py
