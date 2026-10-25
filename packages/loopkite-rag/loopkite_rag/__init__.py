@@ -7,6 +7,8 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from .documents import Chunk
+from .documents import chunks as split_chunks
 from .vectors import Embeddings, SemanticRanker, unit
 
 __all__ = ["Chunk", "Embeddings", "Hit", "KnowledgeBase", "SemanticRanker"]
@@ -19,18 +21,6 @@ def _tokens(text):
             yield from (token[i : i + 2] for i in range(len(token) - 1))
         else:
             yield token
-
-
-@dataclass(frozen=True)
-class Chunk:
-    source: str
-    page: int
-    offset: int
-    text: str
-
-    @property
-    def citation(self):
-        return f"{self.source}#p{self.page}:{self.offset}"
 
 
 @dataclass(frozen=True)
@@ -61,17 +51,22 @@ class KnowledgeBase:
             pages = [path.read_text(encoding="utf-8-sig")]
         else:
             raise ValueError("expected a text PDF, Markdown or text file")
-        return self.add_pages(source or path.name, pages)
+        return self.add_pages(source or path.name, pages, markdown=path.suffix.lower() == ".md")
 
-    def add_pages(self, source: str, pages: Sequence[str]):
-        chunks = []
-        for page, text in enumerate(pages, start=1):
-            for i in range(0, len(text), self.stride):
-                body = text[i : i + self.size]
-                if body.strip():
-                    chunks.append(Chunk(source, page, i, body))
-                if i + self.size >= len(text):
-                    break
+    def resolve(self, citation: str) -> Chunk:
+        """Resolve only known source coordinates. A citation never opens a filesystem path."""
+        source, _, _ = citation.rpartition("#p")
+        for chunk, _, _ in self._sources.get(source, ()):
+            if chunk.citation == citation:
+                return chunk
+        raise KeyError("unknown citation")
+
+    @property
+    def sources(self):
+        return {name: len(rows) for name, rows in self._sources.items()}
+
+    def add_pages(self, source: str, pages: Sequence[str], *, markdown=False):
+        chunks = list(split_chunks(source, pages, self.size, self.size - self.stride, markdown))
         if not source or not chunks:
             raise ValueError("document requires a source and extractable text")
         vectors = [None] * len(chunks)
@@ -84,7 +79,8 @@ class KnowledgeBase:
             self._dimensions = len(vectors[0])
         # Replace one source only after the whole batch has been validated.
         self._sources[source] = [
-            (c, Counter(_tokens(c.text)), vec) for c, vec in zip(chunks, vectors, strict=True)
+            (c, Counter(_tokens(c.heading + " " + c.text)), vec)
+            for c, vec in zip(chunks, vectors, strict=True)
         ]
         return len(chunks)
 
@@ -101,14 +97,19 @@ class KnowledgeBase:
                 scores[c] = scores.get(c, 0.0) + idf * counts[t] * 2.2 / (counts[t] + norm)
         return scores
 
-    def search(self, query: str, k=5, *, mode="auto", rewrite=None) -> list[Hit]:
+    def search(
+        self, query: str, k=5, *, mode="auto", rewrite=None, sources=None, per_source=None
+    ) -> list[Hit]:
         if mode == "auto":
             mode = "hybrid" if self.embed else "bm25"
         if k < 1 or mode not in {"bm25", "dense", "hybrid"}:
             raise ValueError("invalid k or search mode")
         if mode != "bm25" and not self.embed:
             raise ValueError("dense search requires an embedding provider")
-        rows = [row for items in self._sources.values() for row in items]
+        if per_source is not None and per_source < 1:
+            raise ValueError("per_source must be positive")
+        selected = set(self._sources if sources is None else sources)
+        rows = [row for name in sorted(selected) for row in self._sources.get(name, ())]
         query = rewrite(query) if rewrite else query
         if not query.strip() or not rows:
             return []
@@ -134,5 +135,15 @@ class KnowledgeBase:
         if candidates and self.rerank:
             weights = self.rerank(query, [c.text for c in candidates])
             scores = dict(zip(candidates, weights, strict=True))
+            if not all(math.isfinite(value) for value in scores.values()):
+                raise ValueError("nonfinite reranker score")
             candidates.sort(key=scores.get, reverse=True)
-        return [Hit(c, scores[c]) for c in candidates[:k]]
+        hits, counts = [], Counter()
+        for chunk in candidates:
+            if per_source is not None and counts[chunk.source] >= per_source:
+                continue
+            hits.append(Hit(chunk, scores[chunk]))
+            counts[chunk.source] += 1
+            if len(hits) == k:
+                break
+        return hits
