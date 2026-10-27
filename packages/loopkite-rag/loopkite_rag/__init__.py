@@ -9,9 +9,10 @@ from pathlib import Path
 
 from .documents import Chunk
 from .documents import chunks as split_chunks
+from .storage import IndexConflict, Snapshot
 from .vectors import Embeddings, SemanticRanker, unit
 
-__all__ = ["Chunk", "Embeddings", "Hit", "KnowledgeBase", "SemanticRanker"]
+__all__ = ["Chunk", "Embeddings", "Hit", "IndexConflict", "KnowledgeBase", "SemanticRanker"]
 
 
 def _tokens(text):
@@ -30,7 +31,17 @@ class Hit:
 
 
 class KnowledgeBase:
-    def __init__(self, *, size=800, overlap=100, embed: Callable | None = None, rerank=None):
+    def __init__(
+        self,
+        *,
+        size=800,
+        overlap=100,
+        embed: Callable | None = None,
+        rerank=None,
+        path=None,
+        namespace="general",
+        embedding_id=None,
+    ):
         if not 0 <= overlap < size:
             raise ValueError("expected 0 <= overlap < size")
         self.size = size
@@ -39,6 +50,39 @@ class KnowledgeBase:
         self.rerank = rerank
         self._sources = {}
         self._dimensions = None
+        self._storage = None
+        if path is not None:
+            if bool(embed) != bool(embedding_id):
+                raise ValueError(
+                    "a persistent vector index requires both embed and a stable embedding_id"
+                )
+            self._storage = Snapshot(
+                path,
+                namespace,
+                {"layout": 1, "size": size, "overlap": overlap, "embedding": embedding_id},
+            )
+            for c, vector in self._storage.restore():
+                if bool(vector) != bool(embed) or (
+                    vector and self._dimensions not in (None, len(vector))
+                ):
+                    raise ValueError("inconsistent vectors in index")
+                if vector:
+                    self._dimensions = len(vector)
+                self._sources.setdefault(c.source, []).append(self._row(c, vector))
+
+    @staticmethod
+    def _row(c, vector):
+        return (c, Counter(_tokens(c.heading + " " + c.text)), vector)
+
+    def remove_source(self, source: str) -> bool:
+        if source not in self._sources:
+            return False
+        if self._storage:
+            self._storage.replace(source, ())
+        del self._sources[source]
+        if not self._sources:
+            self._dimensions = None
+        return True
 
     def add_document(self, path, *, source=None):
         path = Path(path)
@@ -69,20 +113,25 @@ class KnowledgeBase:
         chunks = list(split_chunks(source, pages, self.size, self.size - self.stride, markdown))
         if not source or not chunks:
             raise ValueError("document requires a source and extractable text")
-        vectors = [None] * len(chunks)
+        previous = self._sources.get(source, ())
+        if chunks == [chunk for chunk, _, _ in previous]:
+            return len(chunks)
+        cached = {c.text: v for c, _, v in previous}
         if self.embed:
-            vectors = [unit(v) for v in self.embed([c.text for c in chunks])]
-            if len(vectors) != len(chunks) or any(len(v) != len(vectors[0]) for v in vectors):
-                raise ValueError("embedding count or dimension mismatch")
-            if self._dimensions and len(vectors[0]) != self._dimensions:
+            missing = list(dict.fromkeys(c.text for c in chunks if c.text not in cached))
+            if missing:
+                fresh = [unit(v) for v in self.embed(missing)]
+                cached.update(zip(missing, fresh, strict=True))
+            dimensions = {len(cached[c.text]) for c in chunks}
+            if len(dimensions) != 1 or (self._dimensions and self._dimensions not in dimensions):
                 raise ValueError("incompatible embedding dimensions")
-            self._dimensions = len(vectors[0])
-        # Replace one source only after the whole batch has been validated.
-        self._sources[source] = [
-            (c, Counter(_tokens(c.heading + " " + c.text)), vec)
-            for c, vec in zip(chunks, vectors, strict=True)
-        ]
-        return len(chunks)
+        rows = [self._row(c, cached.get(c.text)) for c in chunks]
+        if self._storage:
+            self._storage.replace(source, rows)
+        if self.embed:
+            self._dimensions = len(rows[0][2])
+        self._sources[source] = rows
+        return len(rows)
 
     @staticmethod
     def _bm25(rows, query):
