@@ -2,7 +2,6 @@
 
 import asyncio
 from importlib.resources import files
-from pathlib import Path
 
 from loopkite_core import Tool, fields
 from loopkite_core.mcp import connect
@@ -12,17 +11,18 @@ from loopkite_rag import KnowledgeBase
 
 def plugin(*, documents=(), knowledge=None):
     index = knowledge if knowledge is not None else KnowledgeBase()
-    sources = set()
-    for path in documents:
-        name = Path(path).name
-        if name in sources:
-            raise ValueError("document names must be unique")
-        index.add_document(path, source=name)
-        sources.add(name)
+    index.ingest(documents)
 
     async def search_literature(query):
         hits = await asyncio.to_thread(index.search, query)
-        return [{"citation": h.chunk.citation, "text": h.chunk.text} for h in hits]
+        return [h.chunk.evidence() for h in hits]
+
+    async def verify_quote(citation, quote):
+        chunk = index.resolve(citation)
+        return {
+            "citation": chunk.citation,
+            "exact_match": bool(quote.strip()) and quote in chunk.text,
+        }
 
     def load():
         return files(__package__).joinpath("review.md").read_text(encoding="utf-8")
@@ -30,6 +30,13 @@ def plugin(*, documents=(), knowledge=None):
     return Plugin(
         "medical",
         tools=(
+            Tool(
+                "verify_quote",
+                "Check a verbatim quotation in an indexed passage, not claim validity.",
+                fields(citation="string", quote="string"),
+                verify_quote,
+                parallel=True,
+            ),
             Tool(
                 "search_literature",
                 "Find cited excerpts in the selected local research papers.",

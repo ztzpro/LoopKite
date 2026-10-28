@@ -84,6 +84,12 @@ class KnowledgeBase:
             self._dimensions = None
         return True
 
+    def ingest(self, documents):
+        paths = [Path(p) for p in documents]
+        if len({p.name.casefold() for p in paths}) != len(paths):
+            raise ValueError("document names must be unique")
+        return {p.name: self.add_document(p) for p in paths}
+
     def add_document(self, path, *, source=None):
         path = Path(path)
         if path.suffix.lower() == ".pdf":
@@ -180,19 +186,21 @@ class KnowledgeBase:
                     scores[chunk] += 1 / (60 + rank)
         else:
             scores = rankings[0]
-        candidates = sorted(scores, key=scores.get, reverse=True)[: max(k * 4, 20)]
+        candidates = sorted(scores, key=scores.get, reverse=True)
+        if per_source:
+            # Bound the number from any one source before truncating the reranker pool.
+            seen = Counter()
+            pool = []
+            for item in candidates:
+                if seen[item.source] < per_source:
+                    pool.append(item)
+                    seen[item.source] += 1
+            candidates = pool
+        candidates = candidates[: max(k * 4, 20)]
         if candidates and self.rerank:
             weights = self.rerank(query, [c.text for c in candidates])
             scores = dict(zip(candidates, weights, strict=True))
             if not all(math.isfinite(value) for value in scores.values()):
                 raise ValueError("nonfinite reranker score")
             candidates.sort(key=scores.get, reverse=True)
-        hits, counts = [], Counter()
-        for chunk in candidates:
-            if per_source is not None and counts[chunk.source] >= per_source:
-                continue
-            hits.append(Hit(chunk, scores[chunk]))
-            counts[chunk.source] += 1
-            if len(hits) == k:
-                break
-        return hits
+        return [Hit(c, scores[c]) for c in candidates[:k]]

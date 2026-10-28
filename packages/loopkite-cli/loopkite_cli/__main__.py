@@ -10,11 +10,11 @@ import httpx
 from loopkite_ai import ModelBusy
 from loopkite_ai.config import configured
 from loopkite_core import Agent, ContextPolicy, LimitExceeded, Limits, SessionConflict, Store
-from loopkite_core.plugins import Plugin, compose, installed
+from loopkite_core.plugins import Plugin, compose
 from loopkite_core.tasks import workers
 from loopkite_rag import KnowledgeBase
 from loopkite_tools import arithmetic
-from loopkite_tools.library import library, tool_ranker
+from loopkite_tools.library import document_plugins, tool_ranker
 
 from .commands import handle
 
@@ -47,6 +47,7 @@ def parser():
         help="enable task-local result paging up to this character capacity",
     )
     p.add_argument("--plugin", help="trusted installed loopkite.plugins entry point")
+    p.add_argument("--index", type=Path, help="Read or update a local SQLite index in this domain")
     p.add_argument("--document", action="append", default=[], type=Path)
     p.add_argument("--mcp-url", help="trusted Streamable HTTP server")
     p.add_argument(
@@ -82,13 +83,11 @@ async def serve(args):
                 print(json.dumps(event), file=trace, flush=True)
 
         plugins = [Plugin("builtin", (arithmetic(),))]
-        if args.plugin:
-            plugins.append(installed(args.plugin, documents=args.document))
-        elif args.document:
-            kb = KnowledgeBase()
-            for path in args.document:
-                kb.add_document(path)
-            plugins.append(library(kb))
+        plugins.extend(
+            document_plugins(
+                KnowledgeBase, documents=args.document, path=args.index, plugin=args.plugin
+            )
+        )
         if args.workers:
             options = compose(plugins)
             plugins.append(
