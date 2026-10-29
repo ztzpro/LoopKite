@@ -12,7 +12,29 @@ from .documents import chunks as split_chunks
 from .storage import IndexConflict, Snapshot
 from .vectors import Embeddings, SemanticRanker, unit
 
-__all__ = ["Chunk", "Embeddings", "Hit", "IndexConflict", "KnowledgeBase", "SemanticRanker"]
+__all__ = [
+    "Chunk",
+    "Embeddings",
+    "Hit",
+    "IndexConflict",
+    "KnowledgeBase",
+    "SemanticRanker",
+    "phrase_rerank",
+]
+
+
+def phrase_rerank(query, documents):
+    """Offline reranker: prioritize an exact phrase, then token coverage and proximity."""
+    phrase = " ".join(query.casefold().split())
+    words = set(_tokens(query))
+    for document in documents:
+        normalized = " ".join(document.casefold().split())
+        matched = words.intersection(_tokens(document))
+        starts = [normalized.find(t) for t in matched]
+        density = len(matched) / (1 + max(starts) - min(starts)) if starts else 0
+        yield (
+            2 * int(phrase in normalized) + len(matched) / max(1, len(words)) + min(density, 1) / 10
+        )
 
 
 def _tokens(text):
@@ -181,7 +203,10 @@ class KnowledgeBase:
             scores = defaultdict(float)
             for ranking in rankings:
                 for rank, chunk in enumerate(
-                    sorted(ranking, key=ranking.get, reverse=True)[: max(20, k * 4)], 1
+                    sorted(ranking, key=ranking.get, reverse=True)[
+                        : None if per_source else max(20, k * 4)
+                    ],
+                    1,
                 ):
                     scores[chunk] += 1 / (60 + rank)
         else:

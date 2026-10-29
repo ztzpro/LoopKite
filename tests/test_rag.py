@@ -30,3 +30,20 @@ class RetrievalTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             kb.add_pages("doc", ["bad", "data"])
         self.assertEqual(kb.search("abc")[0].chunk.text, "abc")
+
+    def test_exact_phrase_promoted_and_invalid_weights_fail_closed(self):
+        from loopkite_rag import phrase_rerank
+
+        kb = KnowledgeBase(rerank=phrase_rerank)
+        kb.add_pages("scrambled", ["space input input budget"])
+        kb.add_pages("exact", ["the input space is reserved for tool and text"])
+        self.assertEqual(kb.search("input space")[0].chunk.source, "exact")
+        kb.rerank = lambda query, docs: [float("nan") for _ in docs]
+        with self.assertRaises(ValueError):
+            kb.search("input space")
+
+    def test_many_matching_chunks_still_allow_other_sources(self):
+        kb = KnowledgeBase(embed=lambda texts: [[1, 0] for _ in texts])
+        kb.add_pages("a", ["test"] * 30)
+        kb.add_pages("b", ["test"])
+        self.assertEqual([h.chunk.source for h in kb.search("test", 2, per_source=1)], ["a", "b"])
