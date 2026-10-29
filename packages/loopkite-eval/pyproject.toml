@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "loopkite-eval"
-version = "0.3.0"
+version = "0.4.0"
 description = "Trace and retrieval metrics with provider-neutral task evaluation"
 requires-python = ">=3.11"
 dependencies = []
