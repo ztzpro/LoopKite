@@ -15,6 +15,8 @@ def main():
     parser.add_argument("--demo", action="store_true")
     parser.add_argument("--port", default=8765, type=int)
     parser.add_argument("--plugin")
+    parser.add_argument("--workers", action="store_true")
+    parser.add_argument("--worker-concurrency", type=int, choices=range(1, 9), default=3)
     defaults = ContextPolicy()
     parser.add_argument("--context-tokens", type=int, default=defaults.window_tokens)
     parser.add_argument("--reserve-tokens", type=int, default=defaults.reserve_tokens)
@@ -31,7 +33,13 @@ def main():
         )
     except (ValueError, LookupError, OSError) as exc:
         parser.error(str(exc))
-    app = create_app(model, plugins=plugins, demo=args.demo, context=context)
+    app = create_app(
+        model,
+        plugins=plugins,
+        demo=args.demo,
+        context=context,
+        worker_count=args.worker_concurrency if args.workers else 0,
+    )
     uvicorn.run(app, host="127.0.0.1", port=args.port, access_log=False)
 
 

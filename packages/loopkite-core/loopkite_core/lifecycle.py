@@ -65,6 +65,7 @@ class Run:
         self.usage = Usage()
         self.missing_usage = 0
         self.retries = 0
+        self.delegated = 0
 
     def emit(self, kind, **data):
         self.sequence += 1

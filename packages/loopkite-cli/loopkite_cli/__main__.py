@@ -31,6 +31,7 @@ def parser():
     )
     p.add_argument("--deadline", type=float, help="total task limit in seconds")
     p.add_argument("--workers", action="store_true")
+    p.add_argument("--worker-concurrency", type=int, choices=range(1, 9), default=3)
     defaults = ContextPolicy()
     p.add_argument("--context-tokens", type=int, default=defaults.window_tokens)
     p.add_argument("--reserve-tokens", type=int, default=defaults.reserve_tokens)
@@ -93,9 +94,9 @@ async def serve(args):
             plugins.append(
                 workers(
                     model,
-                    tools=options["tools"],
+                    tools=[t for t in options["tools"] if not t.approval],
                     instructions=options["system"],
-                    observe=observe,
+                    concurrency=args.worker_concurrency,
                     context=context,
                 )
             )

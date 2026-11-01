@@ -11,6 +11,7 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from loopkite_core import Agent
 from loopkite_core.plugins import Plugin, compose
+from loopkite_core.tasks import workers
 from loopkite_eval import report
 from loopkite_tools import arithmetic
 from pydantic import BaseModel, Field
@@ -24,10 +25,21 @@ class Prompt(BaseModel):
     session: str | None = Field(default=None, pattern="^[a-f0-9]{32}$")
 
 
-def create_app(model, *, plugins=(), demo=False, context=None):
+def create_app(model, *, plugins=(), demo=False, context=None, worker_count=0):
     app = FastAPI(title="LoopKite", docs_url=None, redoc_url=None)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "[::1]"])
-    opts = compose([Plugin("basic", (arithmetic(),)), *plugins])
+    base = [Plugin("basic", (arithmetic(),)), *plugins]
+    opts = compose(base)
+    if worker_count:
+        child_tools = [t for t in opts["tools"] if not t.approval]
+        pool = workers(
+            model,
+            tools=child_tools,
+            instructions=opts["system"],
+            context=context,
+            concurrency=worker_count,
+        )
+        opts = compose([*base, pool])
     active = set()
     sessions = OrderedDict()
 

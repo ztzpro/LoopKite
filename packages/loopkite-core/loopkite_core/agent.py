@@ -22,6 +22,7 @@ from .session import Store
 from .summarize import summarize_model
 
 current_run = ContextVar("current_run", default=None)
+active_parent = ContextVar("active_parent", default=None)
 
 
 @dataclass(frozen=True)
@@ -259,6 +260,7 @@ class Agent:
         self._active = asyncio.current_task()
         self._idle = asyncio.Event()
         token = current_run.set(run.run_id)
+        owner = active_parent.set((run, self.before_tool))
         try:
             self._accepting = True
             try:
@@ -298,6 +300,7 @@ class Agent:
             )
             raise
         finally:
+            active_parent.reset(owner)
             current_run.reset(token)
             self._active = None
             self._idle.set()

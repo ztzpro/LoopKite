@@ -96,6 +96,7 @@ class Team:
         max_jobs=12,
         timeout=60,
         before_tool=None,
+        _gate=None,
     ):
         if (
             type(concurrency) is not int
@@ -120,7 +121,7 @@ class Team:
         }
         self._max_jobs = max_jobs
         self._timeout = timeout
-        self._gate = asyncio.Semaphore(concurrency)
+        self._gate = _gate if _gate is not None else asyncio.Semaphore(concurrency)
         self._jobs = {}
         self._open = False
         self._closed = False
