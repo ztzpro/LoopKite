@@ -1,15 +1,17 @@
 """One local user, bounded in-memory sessions, no upload or shell endpoints."""
 
+import asyncio
 import json
 from collections import OrderedDict
 from contextlib import aclosing
 from pathlib import Path
+from typing import Literal
 from uuid import uuid4
 
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from loopkite_core import Agent
+from loopkite_core import Agent, LimitExceeded
 from loopkite_core.plugins import Plugin, compose
 from loopkite_core.tasks import workers
 from loopkite_eval import report
@@ -18,6 +20,13 @@ from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 STATIC = Path(__file__).with_name("static")
+
+
+class Control(BaseModel):
+    session: str = Field(pattern="^[a-f0-9]{32}$")
+    run_id: str = Field(pattern="^[a-f0-9]{32}$")
+    action: Literal["steer", "follow_up", "cancel"]
+    text: str = Field(default="", max_length=16000)
 
 
 class Prompt(BaseModel):
@@ -31,7 +40,7 @@ def create_app(model, *, plugins=(), demo=False, context=None, worker_count=0):
     base = [Plugin("basic", (arithmetic(),)), *plugins]
     opts = compose(base)
     if worker_count:
-        child_tools = [t for t in opts["tools"] if not t.approval]
+        child_tools = [t for t in opts["tools"] if t.delegable and not t.approval]
         pool = workers(
             model,
             tools=child_tools,
@@ -40,7 +49,7 @@ def create_app(model, *, plugins=(), demo=False, context=None, worker_count=0):
             concurrency=worker_count,
         )
         opts = compose([*base, pool])
-    active = set()
+    active = {}
     sessions = OrderedDict()
 
     @app.middleware("http")
@@ -64,6 +73,27 @@ def create_app(model, *, plugins=(), demo=False, context=None, worker_count=0):
     async def info():
         return {"demo": demo, "tools": [tool.name for tool in opts["tools"]]}
 
+    @app.post("/api/control")
+    async def control(cmd: Control):
+        if active.get(cmd.session) != cmd.run_id:
+            raise HTTPException(409, "not the current run")
+        agent = sessions[cmd.session]
+        try:
+            if cmd.action == "cancel":
+                if not agent.cancel():
+                    raise HTTPException(409, "run ended")
+            elif cmd.action == "steer":
+                agent.steer(cmd.text)
+            else:
+                agent.follow_up(cmd.text)
+        except LimitExceeded as exc:
+            raise HTTPException(429, "pending message queue full") from exc
+        except RuntimeError as exc:
+            raise HTTPException(409, "run ended") from exc
+        except ValueError as exc:
+            raise HTTPException(422, "nonempty input required") from exc
+        return {"accepted": True}
+
     @app.post("/api/run")
     async def run(prompt: Prompt):
         if not prompt.text.strip():
@@ -81,7 +111,7 @@ def create_app(model, *, plugins=(), demo=False, context=None, worker_count=0):
             sessions[key] = Agent(model, context=context, **opts)
         sessions.move_to_end(key)
         agent = sessions[key]
-        active.add(key)
+        active[key] = None
 
         async def stream():
             events = []
@@ -90,14 +120,21 @@ def create_app(model, *, plugins=(), demo=False, context=None, worker_count=0):
                 try:
                     async with aclosing(agent.stream(prompt.text)) as frames:
                         async for frame in frames:
+                            if frame["event"] == "run.started" and not frame["parent_id"]:
+                                active[key] = frame["run_id"]
                             if frame["event"] not in {"delta", "answer"}:
                                 events.append(frame)
                             yield _sse(frame)
+                except asyncio.CancelledError:
+                    # A cancelled producer is a normal stop. Disconnect cancellation belongs
+                    # to the response itself and must still propagate to the ASGI host.
+                    if asyncio.current_task().cancelling():
+                        raise
                 except Exception as exc:  # noqa: BLE001 - only expose error types over HTTP
                     yield _sse({"event": "error", "type": type(exc).__name__})
                 yield _sse({"event": "report", "metrics": report(events)})
             finally:
-                active.discard(key)
+                active.pop(key, None)
 
         return StreamingResponse(stream(), media_type="text/event-stream")
 

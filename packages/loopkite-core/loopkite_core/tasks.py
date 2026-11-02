@@ -24,10 +24,12 @@ def workers(
 ):
     """Explicit one-level delegation. Every batch belongs to one active parent run."""
     tools = tuple(tools)
+    if type(concurrency) is not int or concurrency < 1:
+        raise ValueError("expected positive worker concurrency")
     gate = asyncio.Semaphore(concurrency)
     if type(max_jobs) is not int or not 1 <= max_jobs <= 64:
         raise ValueError("expected 1 to 64 jobs per parent")
-    if concurrency < 1 or any(t.approval or t.name in {"delegate", "delegate_many"} for t in tools):
+    if any(t.approval or t.name in {"delegate", "delegate_many"} for t in tools):
         raise ValueError("invalid worker concurrency or child tools")
 
     async def batch(prompts):

@@ -20,7 +20,12 @@ def arithmetic():
             return str(operations[op](Decimal(str(left)), Decimal(str(right))))
 
     return Tool(
-        "calculate", "Perform one decimal arithmetic operation.", schema, calculate, parallel=True
+        "calculate",
+        "Perform one decimal arithmetic operation.",
+        schema,
+        calculate,
+        parallel=True,
+        delegable=True,
     )
 
 

@@ -20,6 +20,7 @@ class Tool:
     approval: bool = False
     deferred: bool = False
     parallel: bool = False  # Only independent, read-only calls may opt in.
+    delegable: bool = False  # Client auto-assembly requires explicit opt-in.
 
     def schema(self):
         return {

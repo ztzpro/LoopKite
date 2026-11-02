@@ -94,7 +94,7 @@ async def serve(args):
             plugins.append(
                 workers(
                     model,
-                    tools=[t for t in options["tools"] if not t.approval],
+                    tools=[t for t in options["tools"] if t.delegable and not t.approval],
                     instructions=options["system"],
                     concurrency=args.worker_concurrency,
                     context=context,

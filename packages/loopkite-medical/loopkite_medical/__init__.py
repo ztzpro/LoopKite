@@ -36,6 +36,7 @@ def plugin(*, documents=(), knowledge=None):
                 fields(citation="string", quote="string"),
                 verify_quote,
                 parallel=True,
+                delegable=True,
             ),
             Tool(
                 "search_literature",
@@ -43,6 +44,7 @@ def plugin(*, documents=(), knowledge=None):
                 fields(query="string"),
                 search_literature,
                 parallel=True,
+                delegable=True,
             ),
         ),
         skills=(
