@@ -4,10 +4,10 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "loopkite-web"
-version = "0.4.0"
+version = "0.5.0"
 description = "Local LoopKite console and streaming HTTP endpoints"
 requires-python = ">=3.11"
-dependencies = ["loopkite-ai==0.4.0", "loopkite-core==0.4.0", "loopkite-tools==0.4.0", "loopkite-rag==0.4.0", "loopkite-eval==0.4.0", "fastapi>=0.115,<1", "uvicorn>=0.32,<1"]
+dependencies = ["loopkite-ai==0.5.0", "loopkite-core==0.5.0", "loopkite-tools==0.5.0", "loopkite-rag==0.5.0", "loopkite-eval==0.5.0", "fastapi>=0.115,<1", "uvicorn>=0.32,<1"]
 
 [project.scripts]
 loopkite-web = "loopkite_web.__main__:main"

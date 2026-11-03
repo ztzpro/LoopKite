@@ -4,10 +4,10 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "loopkite-medical"
-version = "0.4.0"
+version = "0.5.0"
 description = "Optional literature review plugin for public, nonclinical documents"
 requires-python = ">=3.11"
-dependencies = ["loopkite-core==0.4.0", "loopkite-rag==0.4.0"]
+dependencies = ["loopkite-core==0.5.0", "loopkite-rag==0.5.0"]
 
 [project.entry-points."loopkite.plugins"]
 medical = "loopkite_medical:plugin"
