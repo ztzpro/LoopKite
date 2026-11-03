@@ -1,6 +1,41 @@
 const $ = id => document.getElementById(id);
-let session = null, controller = null;
-const labels = {"run.started":"开始任务", "model.started":"请求模型", "model.first_token":"收到首字",
+let session = null, controller = null, runId = null, stopped = false;
+const children = new Map();
+function controls(enabled) {
+  $("controls").hidden = !enabled;
+  $("keys").hidden = enabled;
+  $("prompt").placeholder = enabled ? "补充指令后，选择纠偏或排队追问…" : "输入任务…";
+}
+async function sendControl(action) {
+  const text = action === "cancel" ? "" : $("prompt").value.trim();
+  if (!text && action !== "cancel") return $("prompt").focus();
+  const current = controller;
+  if (!runId || !current) {
+    if (action === "cancel") current?.abort();
+    return;
+  }
+  $("steer").disabled = $("follow").disabled = true;
+  try {
+    const res = await fetch("/api/control", {method:"POST", headers:{"Content-Type":"application/json", "X-LoopKite":"1"},
+      body:JSON.stringify({session, run_id:runId, action, text})});
+    if (controller !== current) return;
+    if (!res.ok) throw Error(res.status === 429 ? "队列已满" : "任务已结束，输入仍保留");
+    if (action !== "cancel") {
+      if ($("prompt").value.trim() === text) $("prompt").value = "";
+      $("notice").textContent = action === "steer" ? "已提交，下轮纠偏" : "追问已排队";
+    } else $("notice").textContent = "正在停止…";
+  } catch (error) {
+    if (current === controller) {
+      $("notice").textContent = error.message;
+      if (action === "cancel") current.abort();
+    }
+  } finally {
+    if (current === controller) $("steer").disabled = $("follow").disabled = false;
+  }
+}
+$("steer").onclick = () => sendControl("steer");
+$("follow").onclick = () => sendControl("follow_up");
+const labels = {"workers.submitted":"分派子任务", "workers.finished":"收集结果","run.started":"开始任务", "model.started":"请求模型", "model.first_token":"收到首字",
   "model.finished":"模型返回", "tool.started":"调用工具", "tool.finished":"工具返回",
   "context.compacted":"压缩上下文", "context.overflow":"输入超出预算", "run.finished":"结束任务", "turn.finished":"本轮结束",
   "model.retrying":"等待重试", "input.applied":"应用追加指令"};
@@ -13,6 +48,10 @@ function node(parent, tag, text, style = "") {
 }
 function clearMetrics() {
   $("events").replaceChildren();
+  stopped = false;
+  children.clear();
+  $("notice").textContent = "";
+  $("jobs").textContent = "—";
   for (const id of ["elapsed", "requests", "calls", "usage", "window", "compact"]) $(id).textContent = "—";
 }
 function example(label, prompt) {
@@ -26,6 +65,10 @@ async function initialize() {
   example("计算 24 × 17", info.demo ? '/tool calculate {"left":24,"op":"*","right":17}' : "请使用工具计算 24 × 17");
   const search = info.tools.find(t => t.startsWith("search_"));
   if (search) example("检索文档", info.demo ? `/tool ${search} {"query":"筛选"}` : "文档中提到了哪些筛选步骤？请引用来源。");
+  if (info.tools.includes("delegate_many")) {
+    const tasks = [2, 3].map(n => '/tool calculate ' + JSON.stringify({op:"*",left:n,right:12}));
+    example("并行计算", info.demo ? "/tool delegate_many " + JSON.stringify({tasks}) : "请分派两个子任务，分别计算 2×12 和 3×12，再汇总。");
+  }
   $("run").disabled = false;
 }
 $("reset").onclick = () => {
@@ -44,6 +87,27 @@ $("prompt").onkeydown = e => {
 };
 function consume(item, output) {
   if (item.event === "session") session = item.id;
+  if (item.event === "run.started" && !item.parent_id) {
+    runId = item.run_id;
+    controls(true);
+  }
+  if (item.parent_id) {
+    if (item.event === "run.started") children.set(item.run_id, {id:children.size + 1, status:"running"});
+    const child = children.get(item.run_id);
+    if (child && item.event === "run.finished") child.status = item.status;
+    $("jobs").textContent = `${[...children.values()].filter(c => c.status === "ok").length} / ${children.size}`;
+    if (child && (item.event === "run.started" || item.event === "run.finished")) {
+      const states = {running:"执行中", ok:"完成", cancelled:"已取消", error:"失败"};
+      node("events", "li", `子任务 ${child.id} · ${states[child.status]}`, "child");
+    }
+    return; // Child clocks and token windows are independent of the parent's timeline.
+  }
+  if (item.event === "run.finished") {
+    runId = null;
+    controls(false);
+    stopped = item.status === "cancelled";
+    if (stopped) output.textContent += "\n已停止";
+  }
   if (item.event === "delta") output.textContent += item.text;
   if (item.event === "answer") output.textContent = item.text;
   if (item.event === "error") output.textContent = `运行失败：${item.type}`;
@@ -55,7 +119,7 @@ function consume(item, output) {
   }
   if (item.event === "report") {
     const m = item.metrics;
-    $("state").textContent = m.completed ? "任务结束" : "任务未完成";
+    $("state").textContent = stopped ? "已停止" : m.completed ? "任务结束" : "任务未完成";
     $("requests").textContent = m.model_calls;
     $("calls").textContent = m.tool_calls;
     $("compact").textContent = m.context.compacted_requests;
@@ -76,7 +140,7 @@ function consume(item, output) {
 }
 document.querySelector("form").onsubmit = async e => {
   e.preventDefault();
-  if (controller) return controller.abort();
+  if (controller) return sendControl("cancel");
   const text = $("prompt").value.trim();
   if (!text) return;
   controller = new AbortController();
@@ -106,6 +170,10 @@ document.querySelector("form").onsubmit = async e => {
     $("state").textContent = err.name === "AbortError" ? "已停止" : "请求失败";
     output.textContent += "\n" + (err.name === "AbortError" ? "已停止" : err.message);
   } finally {
+    runId = null;
+    controls(false);
+    $("notice").textContent = "";
+    $("steer").disabled = $("follow").disabled = false;
     controller = null;
     $("run").textContent = "运行 ↗";
     $("reset").disabled = false;

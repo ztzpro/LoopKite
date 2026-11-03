@@ -11,3 +11,8 @@ form{margin-top:16px;border:1px solid #a8b9d3;border-radius:15px;padding:16px;bo
 aside{background:#f5f8fc;border-left:1px solid var(--line);padding:28px;overflow:auto}h2{font-size:18px}h3{font-size:14px;border-top:1px solid var(--line);margin-top:23px;padding:23px 0 10px}#state{color:var(--ink);font-size:13px;margin:5px 0 24px}dl{display:grid;grid-template-columns:1fr auto;gap:12px;font-size:14px}dt{color:var(--sub)}dd{font-variant-numeric:tabular-nums;text-align:right;font-weight:600}
 ol,ul{list-style:none;padding:0;font-size:13px;overflow-wrap:anywhere}li{padding:6px 0}#events:empty:before{content:"运行后显示每一步的耗时";color:var(--sub)}time{white-space:nowrap;margin-left:12px}#tools li:before{content:"◇";margin-right:9px;color:var(--ink)}
 @media(max-width:760px){main{display:block;height:auto}section{height:calc(86dvh - 68px);min-height:480px;padding-bottom:18px}aside{border:0;border-top:1px solid var(--line)}.divider{display:none}#intro svg{width:175px}#intro{padding:0}small{font-size:11px}}
+#events .child{border-left:2px solid #9fb9e5;padding:4px 10px;color:var(--ink);margin:3px 0 3px 6px}
+#notice:not(:empty){display:block;margin-top:8px;color:var(--ink)}
+#controls button{font-size:13px;padding:6px 10px}
+#samples{max-width:500px}
+@media(max-width:400px){#controls button{padding:5px 7px}footer small{max-width:54%}}

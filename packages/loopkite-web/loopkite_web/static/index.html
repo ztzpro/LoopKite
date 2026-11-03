@@ -27,7 +27,15 @@
       </div>
     </div>
     <form><textarea id="prompt" rows="3" maxlength="16000" placeholder="输入任务…" aria-label="任务"></textarea>
-      <footer><small>Enter 发送 · Shift + Enter 换行</small><button class="primary" id="run" disabled>运行 ↗</button></footer>
+      <footer>
+        <small id="keys">Enter 发送 · Shift + Enter 换行</small>
+        <div id="controls" hidden>
+          <button type="button" id="steer" title="下一轮调整当前任务">纠偏</button>
+          <button type="button" id="follow" title="等当前问题回答后再提问">排队追问</button>
+        </div>
+        <button class="primary" id="run" disabled>运行 ↗</button>
+      </footer>
+      <small id="notice" role="status"></small>
     </form>
   </section>
   <aside>
@@ -35,7 +43,7 @@
     <dl><dt>耗时</dt><dd id="elapsed">—</dd><dt>模型请求</dt><dd id="requests">—</dd>
       <dt>工具调用</dt><dd id="calls">—</dd><dt>输入 / 输出 Token</dt><dd id="usage">—</dd>
       <dt>预计输入 / 预算</dt><dd id="window">—</dd>
-      <dt>压缩请求数</dt><dd id="compact">—</dd></dl>
+      <dt>压缩请求数</dt><dd id="compact">—</dd><dt>子任务完成</dt><dd id="jobs">—</dd></dl>
     <h3>执行轨迹</h3><ol id="events"></ol>
     <h3>可用工具</h3><ul id="tools"></ul>
   </aside>
