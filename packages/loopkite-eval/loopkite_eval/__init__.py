@@ -5,6 +5,9 @@ import time
 from dataclasses import dataclass
 from statistics import fmean
 
+from .suite import compare as compare
+from .suite import run_suite as run_suite
+
 
 def retrieval(expected, ranked, k=5):
     """Binary relevance. Duplicate results consume slots, never add credit."""
@@ -55,11 +58,17 @@ def report(events, rates: Rates | None = None):
     """Top-level run latency only; token/tool totals include all descendants."""
     runs, calls, models, first = [], [], [], []
     views = []
+    children = []
+    retries = 0
     compactions = overflows = 0
     for e in events:
         match e["event"]:
             case "run.finished" if not e.get("parent_id"):
                 runs.append(e)
+            case "run.finished":
+                children.append(e)
+            case "model.retrying":
+                retries += 1
             case "tool.finished":
                 calls.append(e)
             case "model.finished":
@@ -91,9 +100,17 @@ def report(events, rates: Rates | None = None):
         "completed": sum(e["status"] == "ok" for e in runs),
         "latency_s": {f"p{p}": _percentile(durations, p / 100) for p in (50, 95, 99)},
         "ttft_s": fmean(first) if first else None,
+        "children": {
+            "runs": len(children),
+            "completed": sum(e["status"] == "ok" for e in children),
+        },
+        "model_retries": retries,
         "tool_calls": len(calls),
         "tool_failures": sum(not e["ok"] for e in calls),
         "tool_seconds": sum(e["seconds"] for e in calls),
+        "tool_latency_s": {
+            f"p{p}": _percentile([e["seconds"] for e in calls], p / 100) for p in (50, 95, 99)
+        },
         "model_calls": len(models),
         "missing_usage": len(models) - len(usage),
         "context": {
