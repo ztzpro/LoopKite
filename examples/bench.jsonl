@@ -1,0 +1,4 @@
+{"id":"addition","prompt":"/tool calculate {\"left\":19,\"op\":\"+\",\"right\":23}","answer":"[offline] 42","tools":["calculate"]}
+{"id":"citation","prompt":"/tool search_documents {\"query\":\"筛选\"}","contains":["KT-17"],"citations":["public-notes.md#p1:0"],"tools":["search_documents"]}
+{"id":"parallel","prompt":"/tool delegate_many {\"tasks\":[\"one\",\"two\"]}","contains":["[offline] one","[offline] two"],"tools":["delegate_many"]}
+{"id":"unknown","prompt":"/tool missing {}","contains":["tool not available"],"tools":["<unknown>"]}

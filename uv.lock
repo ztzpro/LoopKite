@@ -373,6 +373,7 @@ source = { editable = "packages/loopkite-cli" }
 dependencies = [
     { name = "loopkite-ai" },
     { name = "loopkite-core" },
+    { name = "loopkite-eval" },
     { name = "loopkite-rag" },
     { name = "loopkite-tools" },
 ]
@@ -381,6 +382,7 @@ dependencies = [
 requires-dist = [
     { name = "loopkite-ai", editable = "packages/loopkite-ai" },
     { name = "loopkite-core", editable = "packages/loopkite-core" },
+    { name = "loopkite-eval", editable = "packages/loopkite-eval" },
     { name = "loopkite-rag", editable = "packages/loopkite-rag" },
     { name = "loopkite-tools", editable = "packages/loopkite-tools" },
 ]

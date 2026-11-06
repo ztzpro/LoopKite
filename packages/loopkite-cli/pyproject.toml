@@ -7,7 +7,8 @@ name = "loopkite-cli"
 version = "0.5.0"
 description = "Terminal client for LoopKite"
 requires-python = ">=3.11"
-dependencies = ["loopkite-ai==0.5.0", "loopkite-core==0.5.0", "loopkite-tools==0.5.0", "loopkite-rag==0.5.0"]
+dependencies = ["loopkite-eval==0.5.0", "loopkite-ai==0.5.0", "loopkite-core==0.5.0", "loopkite-tools==0.5.0", "loopkite-rag==0.5.0"]
 
 [project.scripts]
 loopkite = "loopkite_cli.__main__:main"
+loopkite-bench = "loopkite_cli.bench:main"
