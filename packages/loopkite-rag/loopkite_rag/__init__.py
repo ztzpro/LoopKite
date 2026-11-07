@@ -6,9 +6,11 @@ from collections import Counter, defaultdict
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from threading import RLock
 
 from .documents import Chunk
 from .documents import chunks as split_chunks
+from .lexical import LexicalIndex
 from .storage import IndexConflict, Snapshot
 from .vectors import Embeddings, SemanticRanker, unit
 
@@ -71,6 +73,8 @@ class KnowledgeBase:
         self.embed = embed
         self.rerank = rerank
         self._sources = {}
+        self._lock = RLock()
+        self._snapshot = None
         self._dimensions = None
         self._storage = None
         if path is not None:
@@ -97,11 +101,16 @@ class KnowledgeBase:
         return (c, Counter(_tokens(c.heading + " " + c.text)), vector)
 
     def remove_source(self, source: str) -> bool:
+        with self._lock:
+            return self._remove(source)
+
+    def _remove(self, source):
         if source not in self._sources:
             return False
         if self._storage:
             self._storage.replace(source, ())
         del self._sources[source]
+        self._snapshot = None
         if not self._sources:
             self._dimensions = None
         return True
@@ -135,12 +144,17 @@ class KnowledgeBase:
 
     @property
     def sources(self):
-        return {name: len(rows) for name, rows in self._sources.items()}
+        with self._lock:
+            return {name: len(rows) for name, rows in self._sources.items()}
 
     def add_pages(self, source: str, pages: Sequence[str], *, markdown=False):
         chunks = list(split_chunks(source, pages, self.size, self.size - self.stride, markdown))
         if not source or not chunks:
             raise ValueError("document requires a source and extractable text")
+        with self._lock:
+            return self._replace(source, chunks)
+
+    def _replace(self, source, chunks):
         previous = self._sources.get(source, ())
         if chunks == [chunk for chunk, _, _ in previous]:
             return len(chunks)
@@ -159,20 +173,19 @@ class KnowledgeBase:
         if self.embed:
             self._dimensions = len(rows[0][2])
         self._sources[source] = rows
+        self._snapshot = None
         return len(rows)
 
-    @staticmethod
-    def _bm25(rows, query):
-        frequencies = Counter(t for _, counts, _ in rows for t in counts)
-        avg = sum(counts.total() for _, counts, _ in rows) / len(rows) or 1
-        terms = set(_tokens(query))
-        scores = {}
-        for c, counts, _ in rows:
-            norm = 1.2 * (0.25 + 0.75 * counts.total() / avg)
-            for t in terms.intersection(counts):
-                idf = math.log1p((len(rows) - frequencies[t] + 0.5) / (frequencies[t] + 0.5))
-                scores[c] = scores.get(c, 0.0) + idf * counts[t] * 2.2 / (counts[t] + norm)
-        return scores
+    def _index(self, sources):
+        with self._lock:
+            selected = None if sources is None else frozenset(sources)
+            if self._snapshot is not None and self._snapshot[0] == selected:
+                return self._snapshot[1]
+            names = self._sources if selected is None else selected
+            rows = (row for name in sorted(names) for row in self._sources.get(name, ()))
+            index = LexicalIndex(rows)
+            self._snapshot = (selected, index)
+            return index
 
     def search(
         self, query: str, k=5, *, mode="auto", rewrite=None, sources=None, per_source=None
@@ -185,14 +198,14 @@ class KnowledgeBase:
             raise ValueError("dense search requires an embedding provider")
         if per_source is not None and per_source < 1:
             raise ValueError("per_source must be positive")
-        selected = set(self._sources if sources is None else sources)
-        rows = [row for name in sorted(selected) for row in self._sources.get(name, ())]
+        index = self._index(sources)
+        rows = index.rows
         query = rewrite(query) if rewrite else query
         if not query.strip() or not rows:
             return []
         rankings = []
         if mode != "dense":
-            rankings.append(self._bm25(rows, query))
+            rankings.append(index.rank(_tokens(query)))
         if mode != "bm25":
             [raw] = self.embed([query])
             vector = unit(raw)
