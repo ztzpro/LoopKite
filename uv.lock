@@ -357,7 +357,7 @@ wheels = [
 
 [[package]]
 name = "loopkite-ai"
-version = "0.5.0"
+version = "0.6.0"
 source = { editable = "packages/loopkite-ai" }
 dependencies = [
     { name = "httpx" },
@@ -368,7 +368,7 @@ requires-dist = [{ name = "httpx", specifier = ">=0.27,<1" }]
 
 [[package]]
 name = "loopkite-cli"
-version = "0.5.0"
+version = "0.6.0"
 source = { editable = "packages/loopkite-cli" }
 dependencies = [
     { name = "loopkite-ai" },
@@ -389,7 +389,7 @@ requires-dist = [
 
 [[package]]
 name = "loopkite-core"
-version = "0.5.0"
+version = "0.6.0"
 source = { editable = "packages/loopkite-core" }
 dependencies = [
     { name = "jsonschema" },
@@ -411,12 +411,12 @@ provides-extras = ["mcp"]
 
 [[package]]
 name = "loopkite-eval"
-version = "0.5.0"
+version = "0.6.0"
 source = { editable = "packages/loopkite-eval" }
 
 [[package]]
 name = "loopkite-medical"
-version = "0.5.0"
+version = "0.6.0"
 source = { editable = "packages/loopkite-medical" }
 dependencies = [
     { name = "loopkite-core" },
@@ -431,7 +431,7 @@ requires-dist = [
 
 [[package]]
 name = "loopkite-rag"
-version = "0.5.0"
+version = "0.6.0"
 source = { editable = "packages/loopkite-rag" }
 dependencies = [
     { name = "httpx" },
@@ -446,7 +446,7 @@ requires-dist = [
 
 [[package]]
 name = "loopkite-tools"
-version = "0.5.0"
+version = "0.6.0"
 source = { editable = "packages/loopkite-tools" }
 dependencies = [
     { name = "loopkite-core" },
@@ -457,7 +457,7 @@ requires-dist = [{ name = "loopkite-core", editable = "packages/loopkite-core" }
 
 [[package]]
 name = "loopkite-web"
-version = "0.5.0"
+version = "0.6.0"
 source = { editable = "packages/loopkite-web" }
 dependencies = [
     { name = "fastapi" },
@@ -482,7 +482,7 @@ requires-dist = [
 
 [[package]]
 name = "loopkite-workspace"
-version = "0.5.0"
+version = "0.6.0"
 source = { virtual = "." }
 
 [package.dev-dependencies]
