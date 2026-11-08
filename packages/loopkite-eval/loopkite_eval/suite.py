@@ -86,7 +86,9 @@ async def run_suite(factory, cases, *, repeat=1, concurrency=1, timeout=60, rate
 
             start = perf_counter()
             error = None
-            checks = {}
+            checks = {
+                name: False for name in ("answer", "contains", "citations", "tools") if name in case
+            }
             try:
                 async with asyncio.timeout(timeout):
                     subject = factory(observe)
@@ -109,12 +111,26 @@ async def run_suite(factory, cases, *, repeat=1, concurrency=1, timeout=60, rate
         for _ in range(min(len(rows), concurrency)):
             group.create_task(worker())
     elapsed = perf_counter() - started
+    checked = Counter()
+    passed = Counter()
+    for row in rows:
+        checked.update(row["checks"].keys())
+        passed.update(name for name, ok in row["checks"].items() if ok)
+    performance = report(events, rates)
+    successes = sum(row["passed"] for row in rows)
     return {
         "cases": rows,
         "pass_rate": fmean(r["passed"] for r in rows),
         "seconds": elapsed,
         "trials_per_second": len(rows) / elapsed if elapsed else None,
-        "performance": report(events, rates),
+        "checks": {
+            name: {"passed": passed[name], "total": total, "rate": passed[name] / total}
+            for name, total in checked.items()
+        },
+        "performance": performance,
+        "cost_per_pass": performance["cost"] / successes
+        if successes and performance["cost"] is not None
+        else None,
     }
 
 

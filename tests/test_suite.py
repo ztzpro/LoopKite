@@ -71,3 +71,28 @@ class SuiteTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(delta["improvements"], [("b", 1)])
         with self.assertRaises(ValueError):
             compare(baseline, await run_suite(factory, cases, repeat=2))
+
+    async def test_check_denominators_include_failed_runs(self):
+        cases = [
+            {"id": "good", "prompt": "same", "contains": ["same"]},
+            {"id": "failed", "prompt": "/tool invalid broken", "contains": ["same"], "tools": []},
+        ]
+        result = await run_suite(factory, cases)
+        self.assertEqual(result["checks"]["contains"], {"passed": 1, "total": 2, "rate": 0.5})
+        self.assertEqual(result["checks"]["tools"]["rate"], 0)
+        self.assertIsNone(result["cost_per_pass"])
+
+    async def test_distinguish_correct_refusal_and_successful_dispatch(self):
+        result = await run_suite(
+            factory,
+            [
+                {
+                    "id": "refusal",
+                    "prompt": "/tool nope {}",
+                    "contains": ["not available"],
+                    "tools": ["<unknown>"],
+                }
+            ],
+        )
+        self.assertEqual(result["pass_rate"], 1)
+        self.assertEqual(result["performance"]["tools"]["<unknown>"]["status"], {"unavailable": 1})

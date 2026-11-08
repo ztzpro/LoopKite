@@ -2,6 +2,7 @@
 
 import math
 import time
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 from statistics import fmean
 
@@ -95,6 +96,22 @@ def report(events, rates: Rates | None = None):
             + totals["output_tokens"] * rates.output
         ) / 1e6
     durations = [e["elapsed"] for e in runs]
+    by_tool = defaultdict(list)
+    for call in calls:
+        by_tool[call.get("name", "<unknown>")].append(call)
+    diagnostics = {}
+    for name, records in sorted(by_tool.items()):
+        times = [record["seconds"] for record in records]
+        diagnostics[name] = {
+            "count": len(records),
+            "status": dict(
+                Counter(
+                    record.get("status", "ok" if record["ok"] else "error") for record in records
+                )
+            ),
+            "p50_s": _percentile(times, 0.5),
+            "p95_s": _percentile(times, 0.95),
+        }
     return {
         "runs": len(runs),
         "completed": sum(e["status"] == "ok" for e in runs),
@@ -105,6 +122,7 @@ def report(events, rates: Rates | None = None):
             "completed": sum(e["status"] == "ok" for e in children),
         },
         "model_retries": retries,
+        "tools": diagnostics,
         "tool_calls": len(calls),
         "tool_failures": sum(not e["ok"] for e in calls),
         "tool_seconds": sum(e["seconds"] for e in calls),
