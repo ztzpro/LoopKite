@@ -188,6 +188,8 @@ async def serve(args):
 def main():
     p = parser()
     args = p.parse_args()
+    if args.defer_tools and not args.mcp_url:
+        p.error("--defer-tools requires --mcp-url and an allowlist")
     if bool(args.mcp_url) != bool(args.allow_tool):
         p.error("provide both --mcp-url and --allow-tool")
     try:
@@ -202,6 +204,12 @@ def main():
         httpx.HTTPError,
     ) as exc:
         p.error(str(exc))
+    except ModuleNotFoundError as exc:
+        if exc.name != "mcp":
+            raise
+        p.error("MCP is optional; sync with --all-extras to enable the client")
+    except ExceptionGroup as exc:
+        p.error(f"MCP or task group failed ({type(exc.exceptions[0]).__name__})")
     except KeyboardInterrupt:
         sys.exit(130)
 

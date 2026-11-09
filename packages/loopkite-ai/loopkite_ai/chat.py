@@ -72,22 +72,42 @@ class _Assembly:
         self.reason = None
         self.usage = None
 
-    def accept(self, response):
+    def accept(self, payload):
+        try:
+            response = json.loads(payload, object_pairs_hook=_unique_fields)
+            self._decode(response)
+        except ProtocolError:
+            raise
+        except (KeyError, AttributeError, IndexError, TypeError, ValueError) as exc:
+            raise ProtocolError("malformed model response") from exc
+
+    def _decode(self, response):
         if "error" in response:
             raise ProtocolError("model endpoint returned an error")
         if u := response.get("usage"):
             cached = (u.get("prompt_tokens_details") or {}).get("cached_tokens", 0)
-            self.usage = Usage(u["prompt_tokens"], u["completion_tokens"], cached)
+            counts = (u["prompt_tokens"], u["completion_tokens"], cached)
+            if any(type(v) is not int or v < 0 for v in counts) or cached > counts[0]:
+                raise ProtocolError("invalid usage")
+            self.usage = Usage(*counts)
         for choice in response.get("choices", []):
             if choice.get("index", 0) != 0 or self.reason:
                 raise ProtocolError("unexpected choice after completion")
             data = choice.get("delta") or choice.get("message") or {}
             if text := data.get("content"):
+                if not isinstance(text, str):
+                    raise ProtocolError("expected text content")
                 self.chunks.append(text)
                 if self.on_text:
                     self.on_text(text)
             for position, part in enumerate(data.get("tool_calls") or []):
                 index = part.get("index", position)
+                if (
+                    type(index) is not int
+                    or index < 0
+                    or part.get("type", "function") != "function"
+                ):
+                    raise ProtocolError("invalid tool fragment")
                 buf = self.parts.setdefault(index, ["", "", ""])
                 fn = part.get("function") or {}
                 buf[0] += part.get("id") or ""
@@ -102,6 +122,8 @@ class _Assembly:
             raise ProtocolError(f"incomplete or unsafe response: {self.reason}")
         calls = []
         ids = set()
+        if sorted(self.parts) != list(range(len(self.parts))):
+            raise ProtocolError("missing tool fragment")
         for index in sorted(self.parts):
             key, name, raw = self.parts[index]
             try:
@@ -157,14 +179,19 @@ class ChatModel:
             ):
                 raise ModelBusy(_delay(response.headers.get("retry-after")))
             response.raise_for_status()
-            if "text/event-stream" in response.headers.get("content-type", ""):
+            if "text/event-stream" in response.headers.get("content-type", "").lower():
+                lines = []
                 async for line in response.aiter_lines():
-                    if not line.startswith("data:"):
-                        continue
-                    chunk = line[5:].strip()
-                    if chunk == "[DONE]":
-                        break
-                    output.accept(json.loads(chunk))
+                    if line.startswith("data:"):
+                        lines.append(line[5:].removeprefix(" "))
+                    elif not line and lines:
+                        frame = "\n".join(lines)
+                        lines.clear()
+                        if frame.strip() == "[DONE]":
+                            break
+                        output.accept(frame)
+                if lines:
+                    raise ProtocolError("incomplete stream frame")
             else:
-                output.accept(json.loads(await response.aread()))
+                output.accept(await response.aread())
         return output.finish()
