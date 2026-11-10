@@ -78,3 +78,18 @@ class StreamsTest(unittest.IsolatedAsyncioTestCase):
             await anext(agent.stream("second"))
         release.set()
         self.assertEqual(await task, "first result")
+
+    async def test_synchronous_text_bursts_preserve_order(self):
+        class Bursty:
+            async def complete(self, messages, tools, *, on_text):
+                for _ in range(5000):
+                    on_text("a")
+                await asyncio.sleep(0)
+                on_text("b")
+                return Reply("a" * 5000 + "b")
+
+        frames = [item async for item in Agent(Bursty()).stream("text")]
+        chunks = [item["text"] for item in frames if item["event"] == "delta"]
+        self.assertEqual(chunks, ["a" * 5000, "b"])
+        self.assertEqual(frames[-1]["text"], "".join(chunks))
+        self.assertEqual(frames[-2]["event"], "run.finished")

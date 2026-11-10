@@ -157,15 +157,20 @@ document.querySelector("form").onsubmit = async e => {
       body:JSON.stringify({session,text}), signal:controller.signal});
     if (!response.ok) throw Error(response.status === 404 ? "会话已过期，请新建会话" : `请求失败 (${response.status})`);
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
-    let buffer = "";
+    let buffer = "", completed = false;
     while (true) {
       const {value,done} = await reader.read();
       if (done) break;
       buffer += value;
       const frames = buffer.split("\n\n");
       buffer = frames.pop();
-      for (const frame of frames) consume(JSON.parse(frame.slice(6)), output);
+      for (const frame of frames) {
+        const event = JSON.parse(frame.slice(6));
+        consume(event, output);
+        if (event.event === "report") completed = true;
+      }
     }
+    if (!completed) throw Error('连接中断，任务可能尚未完成');
   } catch (err) {
     $("state").textContent = err.name === "AbortError" ? "已停止" : "请求失败";
     output.textContent += "\n" + (err.name === "AbortError" ? "已停止" : err.message);

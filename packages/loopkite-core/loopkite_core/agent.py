@@ -198,14 +198,30 @@ class Agent:
     async def stream(self, prompt: str, *, parent_id=None) -> AsyncGenerator[dict, None]:
         """Yield trace events and private text frames. Close explicitly when stopping early."""
         queue = asyncio.Queue()
+        pending = []
+
+        def flush():
+            if pending:
+                queue.put_nowait({"event": "delta", "text": "".join(pending)})
+                pending.clear()
+
+        def on_text(text):
+            if not pending:
+                # Coalesce a burst of token fragments within this loop iteration.
+                asyncio.get_running_loop().call_soon(flush)
+            pending.append(text)
+
+        def forward(event):
+            flush()
+            queue.put_nowait(event)
 
         async def produce():
-            unsubscribe = self.subscribe(queue.put_nowait)
+            unsubscribe = self.subscribe(forward)
             try:
                 result = await self.run_detailed(
                     prompt,
                     parent_id=parent_id,
-                    on_text=lambda text: queue.put_nowait({"event": "delta", "text": text}),
+                    on_text=on_text,
                 )
                 queue.put_nowait({"event": "answer", "text": result.text})
             finally:

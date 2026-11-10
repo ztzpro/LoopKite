@@ -46,3 +46,24 @@ class WebTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(metrics["context"]["overflows"], 1)
         self.assertEqual(metrics["model_calls"], 0)
         self.assertIsNone(metrics["cost"])
+
+    async def test_send_failure_releases_session_before_or_after_first_frame(self):
+        from loopkite_web.app import RunStream
+        from starlette.requests import ClientDisconnect
+
+        for fail_at in (1, 2):
+            calls = []
+
+            async def stream():
+                yield "event"
+
+            async def send(event, fail=fail_at, events=calls):
+                events.append(event)
+                if len(events) == fail:
+                    raise OSError("closed")
+
+            released = []
+            response = RunStream(stream(), lambda done=released: done.append(True))
+            with self.assertRaises(ClientDisconnect):
+                await response({"type": "http", "asgi": {"spec_version": "2.4"}}, None, send)
+            self.assertEqual(released, [True])

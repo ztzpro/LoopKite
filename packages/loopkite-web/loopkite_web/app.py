@@ -22,6 +22,23 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 STATIC = Path(__file__).with_name("static")
 
 
+class RunStream(StreamingResponse):
+    """Release a session even if sending the response headers or the first frame fails."""
+
+    def __init__(self, stream, release):
+        super().__init__(stream, media_type="text/event-stream")
+        self.release = release
+
+    async def __call__(self, scope, receive, send):
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            try:
+                await self.body_iterator.aclose()
+            finally:
+                self.release()
+
+
 class Control(BaseModel):
     session: str = Field(pattern="^[a-f0-9]{32}$")
     run_id: str = Field(pattern="^[a-f0-9]{32}$")
@@ -115,28 +132,25 @@ def create_app(model, *, plugins=(), demo=False, context=None, worker_count=0):
 
         async def stream():
             events = []
+            yield _sse({"event": "session", "id": key})
             try:
-                yield _sse({"event": "session", "id": key})
-                try:
-                    async with aclosing(agent.stream(prompt.text)) as frames:
-                        async for frame in frames:
-                            if frame["event"] == "run.started" and not frame["parent_id"]:
-                                active[key] = frame["run_id"]
-                            if frame["event"] not in {"delta", "answer"}:
-                                events.append(frame)
-                            yield _sse(frame)
-                except asyncio.CancelledError:
-                    # A cancelled producer is a normal stop. Disconnect cancellation belongs
-                    # to the response itself and must still propagate to the ASGI host.
-                    if asyncio.current_task().cancelling():
-                        raise
-                except Exception as exc:  # noqa: BLE001 - only expose error types over HTTP
-                    yield _sse({"event": "error", "type": type(exc).__name__})
-                yield _sse({"event": "report", "metrics": report(events)})
-            finally:
-                active.pop(key, None)
+                async with aclosing(agent.stream(prompt.text)) as frames:
+                    async for frame in frames:
+                        if frame["event"] == "run.started" and not frame["parent_id"]:
+                            active[key] = frame["run_id"]
+                        if frame["event"] not in {"delta", "answer"}:
+                            events.append(frame)
+                        yield _sse(frame)
+            except asyncio.CancelledError:
+                # A cancelled producer is a normal stop. Disconnect cancellation belongs
+                # to the response itself and must still propagate to the ASGI host.
+                if asyncio.current_task().cancelling():
+                    raise
+            except Exception as exc:  # noqa: BLE001 - only expose error types over HTTP
+                yield _sse({"event": "error", "type": type(exc).__name__})
+            yield _sse({"event": "report", "metrics": report(events)})
 
-        return StreamingResponse(stream(), media_type="text/event-stream")
+        return RunStream(stream(), lambda: active.pop(key, None))
 
     return app
 
