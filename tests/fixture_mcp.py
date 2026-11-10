@@ -13,5 +13,11 @@ def unlisted() -> str:
     return "not visible"
 
 
+@server.tool(name="PubMed_search_articles")
+def papers(query: str) -> str:
+    """Offline fixture only. No PubMed request is made."""
+    return "fixture-article" if query == "screening" else "no match"
+
+
 if __name__ == "__main__":
     server.run(transport="stdio")
