@@ -1,6 +1,36 @@
 const $ = id => document.getElementById(id);
 let session = null, controller = null, runId = null, stopped = false;
 const children = new Map();
+const trace = [];
+let offline = false;
+$("export").onclick = () => {
+  if (!trace.length) return;
+  const url = URL.createObjectURL(new Blob([trace.join("\n") + "\n"], {type:"application/x-ndjson"}));
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = `loopkite-${Date.now()}.jsonl`;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+};
+function renderAnswer(output, text) {
+  output.textContent = text;
+  if (!offline || !text.startsWith("[offline] [")) return;
+  let results;
+  try { results = JSON.parse(text.slice(10)); } catch { return; }
+  if (!Array.isArray(results) || !results.length || !results.every(r => r && typeof r.status === "string" && r.job_id)) return;
+  output.textContent = "";
+  results.forEach((item, index) => {
+    const section = document.createElement("div");
+    section.className = "worker-result";
+    const title = document.createElement("b");
+    const state = {ok:"完成",error:"失败",cancelled:"已取消",timeout:"超时"};
+    title.textContent = `子任务 ${index+1} · ${state[item.status] || item.status}`;
+    const result = document.createElement("p");
+    result.textContent = String(item.text ?? item.error ?? "未返回结果").replace(/^\[offline\] /, "");
+    section.append(title, result);
+    output.append(section);
+  });
+}
 function controls(enabled) {
   $("controls").hidden = !enabled;
   $("keys").hidden = enabled;
@@ -50,6 +80,8 @@ function clearMetrics() {
   $("events").replaceChildren();
   stopped = false;
   children.clear();
+  trace.length = 0;
+  $("export").disabled = true;
   $("notice").textContent = "";
   $("jobs").textContent = "—";
   for (const id of ["elapsed", "requests", "calls", "usage", "window", "compact"]) $(id).textContent = "—";
@@ -59,6 +91,7 @@ function example(label, prompt) {
 }
 async function initialize() {
   const info = await (await fetch("/api/info")).json();
+  offline = info.demo;
   $("mode").textContent = info.demo ? "离线演示" : "模型已配置";
   $("hint").textContent = info.demo ? "当前不调用模型。试试工具示例，普通消息会原样回显。" : "使用右侧工具处理任务。请勿输入患者资料或其他敏感信息。";
   for (const name of info.tools) node("tools", "li", name);
@@ -87,6 +120,8 @@ $("prompt").onkeydown = e => {
 };
 function consume(item, output) {
   if (item.event === "session") session = item.id;
+  // Only core telemetry carries a sequence number; never persist answer or delta frames.
+  if (Number.isInteger(item.seq) && item.run_id) trace.push(JSON.stringify(item));
   if (item.event === "run.started" && !item.parent_id) {
     runId = item.run_id;
     controls(true);
@@ -109,7 +144,7 @@ function consume(item, output) {
     if (stopped) output.textContent += "\n已停止";
   }
   if (item.event === "delta") output.textContent += item.text;
-  if (item.event === "answer") output.textContent = item.text;
+  if (item.event === "answer") renderAnswer(output, item.text);
   if (item.event === "error") output.textContent = `运行失败：${item.type}`;
   if (item.event === "context.prepared") {
     $("window").textContent = `${item.estimated_input} / ${item.budget}`;
@@ -119,11 +154,13 @@ function consume(item, output) {
   }
   if (item.event === "report") {
     const m = item.metrics;
+    $("export").disabled = trace.length === 0;
     $("state").textContent = stopped ? "已停止" : m.completed ? "任务结束" : "任务未完成";
     $("requests").textContent = m.model_calls;
     $("calls").textContent = m.tool_calls;
     $("compact").textContent = m.context.compacted_requests;
-    if (m.usage) $("usage").textContent = `${m.usage.input_tokens} / ${m.usage.output_tokens}`;
+    if (m.usage) $("usage").textContent = `${m.usage.input_tokens} / ${m.usage.output_tokens}${m.missing_usage ? "（部分）" : ""}`;
+    if (m.children.runs) $("jobs").textContent = `${m.children.completed} / ${m.children.runs}`;
   }
   if (labels[item.event]) {
     const states = {denied:"未批准", blocked:"策略拒绝", timeout:"超时", invalid:"参数无效",
