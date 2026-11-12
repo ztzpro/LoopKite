@@ -4,6 +4,7 @@ import json
 import sqlite3
 import sys
 from contextlib import AsyncExitStack
+from importlib.metadata import version
 from pathlib import Path
 
 import httpx
@@ -14,13 +15,14 @@ from loopkite_core.plugins import Plugin, compose
 from loopkite_core.tasks import workers
 from loopkite_rag import KnowledgeBase
 from loopkite_tools import arithmetic
-from loopkite_tools.library import document_plugins, tool_ranker
+from loopkite_tools.library import check_paths, document_plugins, tool_ranker
 
 from .commands import handle
 
 
 def parser():
     p = argparse.ArgumentParser(description="LoopKite · use a model endpoint or --demo")
+    p.add_argument("--version", action="version", version="%(prog)s " + version("loopkite-cli"))
     p.add_argument("prompt", nargs="?", help="omit to start a REPL")
     p.add_argument("--demo", action="store_true", help="echo text or execute /tool NAME JSON")
     p.add_argument("--store", type=Path, help="opt in to plaintext session storage")
@@ -67,6 +69,9 @@ async def approve(call):
 
 
 async def serve(args):
+    check_paths(args.document, index=args.index, store=args.store, trace=args.trace)
+    if not args.session.strip():
+        raise ValueError("session name cannot be empty")
     context = ContextPolicy(
         window_tokens=args.context_tokens,
         reserve_tokens=args.reserve_tokens,
@@ -204,6 +209,8 @@ def main():
         httpx.HTTPError,
     ) as exc:
         p.error(str(exc))
+    except sqlite3.Error as exc:
+        p.error(f"cannot access local database ({type(exc).__name__})")
     except ModuleNotFoundError as exc:
         if exc.name != "mcp":
             raise

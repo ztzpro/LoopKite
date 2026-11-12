@@ -1,4 +1,6 @@
 import argparse
+import sqlite3
+from importlib.metadata import version
 from pathlib import Path
 
 import uvicorn
@@ -12,6 +14,9 @@ from .app import create_app
 
 def main():
     parser = argparse.ArgumentParser(description="LoopKite local console")
+    parser.add_argument(
+        "--version", action="version", version="%(prog)s " + version("loopkite-web")
+    )
     parser.add_argument("--demo", action="store_true")
     parser.add_argument("--port", default=8765, type=int)
     parser.add_argument("--plugin")
@@ -31,6 +36,8 @@ def main():
         plugins = document_plugins(
             KnowledgeBase, documents=args.document, path=args.index, plugin=args.plugin
         )
+    except sqlite3.Error as exc:
+        parser.error(f"cannot access index ({type(exc).__name__})")
     except (ValueError, LookupError, OSError) as exc:
         parser.error(str(exc))
     app = create_app(

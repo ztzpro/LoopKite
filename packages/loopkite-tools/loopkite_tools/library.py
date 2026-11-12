@@ -4,8 +4,22 @@ from loopkite_core import Tool, fields
 from loopkite_core.plugins import Plugin, installed
 
 
+def check_paths(documents, **outputs):
+    """Prevent a trace append or SQLite initialization from targeting an input or another store."""
+    seen = [("document", path.resolve()) for path in documents]
+    for name, path in outputs.items():
+        if path is None:
+            continue
+        dest = path.resolve()
+        for prior, other in seen:
+            if dest == other or (dest.exists() and other.exists() and dest.samefile(other)):
+                raise ValueError(f"{name} and {prior} must use distinct paths")
+        seen.append((name, dest))
+
+
 def document_plugins(factory, *, documents, path=None, plugin=None):
     """Share index composition between clients, preserving old extension factory signatures."""
+    check_paths(documents, index=path)
     if path is None and plugin:
         return [installed(plugin, documents=documents)]
     if path is None and not documents:

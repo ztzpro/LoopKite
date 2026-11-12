@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import hashlib
 import json
+from importlib.metadata import version
 from pathlib import Path
 
 from loopkite_ai.config import configured
@@ -18,6 +19,7 @@ from loopkite_tools.library import document_plugins
 
 def parser():
     p = argparse.ArgumentParser(description="Run a local JSONL suite and check for regressions")
+    p.add_argument("--version", action="version", version="%(prog)s " + version("loopkite-cli"))
     p.add_argument("dataset", type=Path)
     p.add_argument(
         "--live",

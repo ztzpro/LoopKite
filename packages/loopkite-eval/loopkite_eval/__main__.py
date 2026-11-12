@@ -1,6 +1,7 @@
 import argparse
 import json
 import math
+from importlib.metadata import version
 from pathlib import Path
 
 from . import Rates, report
@@ -21,6 +22,9 @@ def read_trace(stream):
 
 def main():
     parser = argparse.ArgumentParser(description="Summarize LoopKite JSONL event records")
+    parser.add_argument(
+        "--version", action="version", version="%(prog)s " + version("loopkite-eval")
+    )
     parser.add_argument("trace", type=Path)
     parser.add_argument(
         "--rates",
