@@ -37,6 +37,8 @@ def workers(
         if parent is None:
             raise RuntimeError("worker tools require an active parent")
         run, policy = parent
+        if any(not p.strip() for p in prompts):
+            raise ValueError("blank assignment")
         if run.delegated + len(prompts) > max_jobs:
             raise LimitExceeded("delegation budget exhausted")
         run.delegated += len(prompts)

@@ -93,6 +93,11 @@ async def run_suite(factory, cases, *, repeat=1, concurrency=1, timeout=60, rate
                 async with asyncio.timeout(timeout):
                     subject = factory(observe)
                     answer = await subject.run(case["prompt"])
+            except asyncio.CancelledError:
+                if asyncio.current_task().cancelling():
+                    raise
+                # A subject may report its own cancellation; never leave a missing row.
+                error = "CancelledError"
             except Exception as exc:  # noqa: BLE001 - preserve independent trial outcomes
                 error = type(exc).__name__
             else:

@@ -61,6 +61,9 @@ async def connect(namespace, allow, *, command=None, url=None, deferred=True, ap
         raise ValueError("provide either a server URL or a command argument list")
     if isinstance(allow, str) or not allow:
         raise ValueError("an explicit tool allowlist is required")
+    allow = tuple(allow)
+    if not allow or any(not isinstance(item, str) or not item.strip() for item in allow):
+        raise ValueError("an explicit tool allowlist is required")
     if url:
         target = urlsplit(url)
         local = target.hostname in {"127.0.0.1", "localhost", "::1"}

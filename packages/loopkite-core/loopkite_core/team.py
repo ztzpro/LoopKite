@@ -154,6 +154,10 @@ class Team:
         return {key: job.status for key, job in self._jobs.items()}
 
     async def gather(self, prompts):
+        if not self._open:
+            raise RuntimeError("use async with Team(...)")
+        if isinstance(prompts, str):
+            raise TypeError("expected a collection of assignments")
         prompts = tuple(prompts)
         if len(prompts) + len(self._jobs) > self._max_jobs:
             raise LimitExceeded("team job budget exhausted")

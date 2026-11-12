@@ -96,3 +96,30 @@ class SuiteTest(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual(result["pass_rate"], 1)
         self.assertEqual(result["performance"]["tools"]["<unknown>"]["status"], {"unavailable": 1})
+
+    async def test_self_cancelled_subject_does_not_break_the_rest_of_suite(self):
+        class Subject:
+            async def run(self, prompt):
+                if prompt == "skip":
+                    raise asyncio.CancelledError
+                return "answer"
+
+        cases = [{"id": p, "prompt": p, "answer": "answer"} for p in ("skip", "next")]
+        data = await run_suite(lambda _: Subject(), cases)
+        self.assertEqual(data["cases"][0]["error"], "CancelledError")
+        self.assertEqual(data["pass_rate"], 0.5)
+
+    async def test_cancellation_of_suite_propagates(self):
+        ready = asyncio.Event()
+
+        class Subject:
+            async def run(self, prompt):
+                ready.set()
+                await asyncio.sleep(10)
+
+        cases = [{"id": "x", "prompt": "x", "tools": []}]
+        task = asyncio.create_task(run_suite(lambda _: Subject(), cases))
+        await asyncio.wait_for(ready.wait(), 1)
+        task.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await asyncio.wait_for(task, 1)

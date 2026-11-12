@@ -76,3 +76,9 @@ class TeamTest(unittest.IsolatedAsyncioTestCase):
         for name in ("delegate", "delegate_many", "write"):
             with self.assertRaises(ValueError):
                 Team(DemoModel(), tools=[Tool(name, "", fields(), None, approval=name == "write")])
+
+    async def test_reject_single_string_instead_of_fanning_out_characters(self):
+        async with Team(DemoModel()) as team:
+            with self.assertRaises(TypeError):
+                await team.gather("not a list")
+            self.assertEqual(team.status(), {})

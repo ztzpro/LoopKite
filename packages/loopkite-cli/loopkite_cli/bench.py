@@ -4,6 +4,7 @@ import argparse
 import asyncio
 import hashlib
 import json
+import math
 from importlib.metadata import version
 from pathlib import Path
 
@@ -11,7 +12,7 @@ from loopkite_ai.config import configured
 from loopkite_core import Agent
 from loopkite_core.plugins import Plugin, compose
 from loopkite_core.tasks import workers
-from loopkite_eval import compare, run_suite
+from loopkite_eval import Rates, compare, run_suite
 from loopkite_rag import KnowledgeBase
 from loopkite_tools import arithmetic
 from loopkite_tools.library import document_plugins
@@ -32,6 +33,13 @@ def parser():
     p.add_argument("--repeat", type=int, default=1)
     p.add_argument("--concurrency", type=int, default=1)
     p.add_argument("--timeout", type=float, default=60)
+    p.add_argument(
+        "--rates",
+        type=float,
+        nargs=3,
+        metavar=("INPUT", "CACHED", "OUTPUT"),
+        help="per-million token prices in one currency",
+    )
     p.add_argument("--out", type=Path, help="write a new JSON file; never overwrite")
     p.add_argument(
         "--baseline", type=Path, help="require a matching dataset and no new failed cases"
@@ -60,6 +68,8 @@ async def run(args):
         raise ValueError("--min-pass must be in [0, 1]")
     if args.out and args.out.exists():
         raise FileExistsError("choose an unused output file")
+    if args.rates and not all(math.isfinite(v) and v >= 0 for v in args.rates):
+        raise ValueError("prices must be finite and nonnegative")
     cases = _cases(args.dataset)
     encoded = json.dumps(
         sorted(cases, key=lambda c: c["id"]), sort_keys=True, allow_nan=False
@@ -74,6 +84,24 @@ async def run(args):
     baseline = json.loads(args.baseline.read_text(encoding="utf-8")) if args.baseline else None
     if args.baseline and (not isinstance(baseline, dict) or baseline.get("fixture") != config):
         raise ValueError("baseline requires the same cases, document snapshots and repeat count")
+    if baseline is not None:
+        try:
+            expected = {(c["id"], i + 1) for c in cases for i in range(args.repeat)}
+            rows = baseline["cases"]
+            if (
+                not isinstance(rows, list)
+                or len(rows) != len(expected)
+                or any(
+                    type(r["passed"]) is not bool
+                    or type(r["attempt"]) is not int
+                    or (r["id"], r["attempt"]) not in expected
+                    for r in rows
+                )
+            ):
+                raise ValueError("invalid baseline results")
+            compare(baseline, baseline)
+        except (KeyError, TypeError) as exc:
+            raise ValueError("invalid baseline results") from exc
     model = configured(demo=not args.live)
     plugins = [
         Plugin("basic", (arithmetic(),)),
@@ -88,7 +116,12 @@ async def run(args):
         return Agent(model, observe=observer, **options)
 
     data = await run_suite(
-        factory, cases, repeat=args.repeat, concurrency=args.concurrency, timeout=args.timeout
+        factory,
+        cases,
+        repeat=args.repeat,
+        concurrency=args.concurrency,
+        timeout=args.timeout,
+        rates=Rates(*args.rates) if args.rates else None,
     )
     data["fixture"] = config
     data["configuration"] = {
