@@ -1,0 +1,4 @@
+{"id":"local-literature","prompt":"/tool search_literature {\"query\":\"双人独立筛选\"}","tools":["search_literature"],"contains":["KT-17"],"citations":["public-notes.md#p1:0"]}
+{"id":"verbatim","prompt":"/tool verify_quote {\"citation\":\"public-notes.md#p1:0\",\"quote\":\"双人独立筛选\"}","tools":["verify_quote"],"contains":["\"exact_match\": true"]}
+{"id":"unsupported-quote","prompt":"/tool verify_quote {\"citation\":\"public-notes.md#p1:0\",\"quote\":\"完全不存在的句子\"}","tools":["verify_quote"],"contains":["\"exact_match\": false"]}
+{"id":"load-review","prompt":"/tool load_skill {\"name\":\"literature_review\"}","tools":["load_skill"],"contains":["PMID"]}
