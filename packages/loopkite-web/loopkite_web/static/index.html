@@ -12,6 +12,11 @@
     <path d="M17 16Q19 31 9 28T5 24Q12 21 9 35" stroke="#214eae" stroke-width="1.8" fill="none"/>
   </svg>
   <strong>LoopKite</strong><span class="divider">工作台</span><span id="mode" role="status">连接中</span>
+  <button id="settings" aria-haspopup="dialog" hidden>
+    <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+      <path d="M2 6h4m4 0h8M2 14h8m4 0h4"/><circle cx="8" cy="6" r="2"/><circle cx="12" cy="14" r="2"/>
+    </svg>模型设置
+  </button>
 </header>
 <main>
   <section>
@@ -26,7 +31,12 @@
         <h1>从一个任务开始</h1><p id="hint"></p><div id="samples"></div>
       </div>
     </div>
-    <form><textarea id="prompt" rows="3" maxlength="16000" placeholder="输入任务…" aria-label="任务"></textarea>
+    <form id="composer">
+      <div id="missing" hidden>
+        <span role="alert">尚未配置模型，消息未发送。</span>
+        <button type="button" id="configure" aria-haspopup="dialog">配置模型</button>
+      </div>
+      <textarea id="prompt" rows="3" maxlength="16000" placeholder="输入任务…" aria-label="任务"></textarea>
       <footer>
         <small id="keys">Enter 发送 · Shift + Enter 换行</small>
         <div id="controls" hidden>
@@ -49,4 +59,39 @@
     <h3>可用工具</h3><ul id="tools"></ul>
   </aside>
 </main>
+<dialog id="model-dialog" aria-labelledby="settings-title">
+  <form id="model-form" autocomplete="off">
+    <div class="dialog-title">
+      <h2 id="settings-title">模型设置</h2>
+      <button type="button" aria-label="关闭" id="close-settings">×</button>
+    </div>
+    <fieldset id="model-options">
+      <div class="modes">
+        <label><input type="radio" name="mode" value="model" id="live-mode" checked>连接模型</label>
+        <label><input type="radio" name="mode" value="demo" id="demo-mode">离线演示</label>
+      </div>
+      <fieldset id="connection">
+        <label>服务地址 <span>Base URL</span>
+          <input id="base-url" type="url" required maxlength="2048" placeholder="http://127.0.0.1:8000/v1" spellcheck="false">
+        </label>
+        <label>模型名称 <span>Model</span>
+          <input id="model-name" required maxlength="256" placeholder="填写服务提供的模型 ID" spellcheck="false">
+        </label>
+        <label>密钥 <span>API Key</span>
+          <input type="password" id="api-key" autocomplete="new-password" placeholder="可选，仅在本次服务运行期间使用">
+        </label>
+        <label class="remember"><input type="checkbox" id="remember">在本机记住服务地址和模型名称，不保存密钥</label>
+        <p>测试连接会向上述地址发送一条固定的短消息，可能产生费用。</p>
+      </fieldset>
+      <p id="demo-help" hidden>无需密钥，不连接模型。可试用工具示例，普通消息将原样回显。</p>
+      <p id="switch-warning" hidden>应用设置会开始新会话，保留未发送的输入。</p>
+    </fieldset>
+    <p id="settings-status" role="status"></p>
+    <footer>
+      <button id="test-model" type="button">测试连接</button>
+      <button id="cancel-settings" type="button">取消</button>
+      <button id="apply-model" class="primary">应用设置</button>
+    </footer>
+  </form>
+</dialog>
 </body></html>

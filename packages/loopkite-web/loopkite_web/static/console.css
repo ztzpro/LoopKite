@@ -7,7 +7,7 @@ section{display:flex;flex-direction:column;min-height:0;padding:0 clamp(18px,4vw
 button{border:1px solid var(--line);border-radius:8px;padding:6px 13px;background:white;cursor:pointer;font-size:14px}button:hover{border-color:var(--ink);color:var(--ink)}button:disabled{opacity:.55;cursor:default}
 #thread{flex:1;overflow:auto;padding:12px 0;display:flex;flex-direction:column;gap:16px}#intro{margin:auto;text-align:center;padding-bottom:40px}h1{font-size:clamp(24px,3vw,34px);letter-spacing:-.04em}#hint{max-width:420px;color:var(--sub);margin:10px auto 20px}#samples{display:flex;flex-wrap:wrap;gap:8px;justify-content:center}
 article{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.8;padding:12px 4px;max-width:96%}.user{align-self:flex-end;background:#edf4ff;padding:12px 18px;border-radius:15px 15px 3px 15px}.answer:before{content:"LoopKite";display:block;color:var(--ink);font-weight:650;font-size:14px;margin-bottom:5px}
-form{margin-top:16px;border:1px solid #a8b9d3;border-radius:15px;padding:16px;box-shadow:0 5px 20px #0b396308}form:focus-within{border-color:var(--ink)}textarea{border:0;outline:none;resize:none;width:100%;background:transparent}small,time{color:var(--sub);font-size:12px}.primary,.primary:hover{background:var(--ink);color:white;border:0;padding:8px 20px}
+#composer{margin-top:16px;border:1px solid #a8b9d3;border-radius:15px;padding:16px;box-shadow:0 5px 20px #0b396308}#composer:focus-within{border-color:var(--ink)}textarea{border:0;outline:none;resize:none;width:100%;background:transparent}small,time{color:var(--sub);font-size:12px}.primary,.primary:hover{background:var(--ink);color:white;border:0;padding:8px 20px}
 aside{background:#f5f8fc;border-left:1px solid var(--line);padding:28px;overflow:auto}h2{font-size:18px}h3{font-size:14px;border-top:1px solid var(--line);margin-top:23px;padding:23px 0 10px}#state{color:var(--ink);font-size:13px;margin:5px 0 24px}dl{display:grid;grid-template-columns:1fr auto;gap:12px;font-size:14px}dt{color:var(--sub)}dd{font-variant-numeric:tabular-nums;text-align:right;font-weight:600}
 ol,ul{list-style:none;padding:0;font-size:13px;overflow-wrap:anywhere}li{padding:6px 0}#events:empty:before{content:"运行后显示每一步的耗时";color:var(--sub)}time{white-space:nowrap;margin-left:12px}#tools li:before{content:"◇";margin-right:9px;color:var(--ink)}
 @media(max-width:760px){main{display:block;height:auto}section{height:calc(86dvh - 68px);min-height:480px;padding-bottom:18px}aside{border:0;border-top:1px solid var(--line)}.divider{display:none}#intro svg{width:175px}#intro{padding:0}small{font-size:11px}}
@@ -22,3 +22,31 @@ ol,ul{list-style:none;padding:0;font-size:13px;overflow-wrap:anywhere}li{padding
 .worker-result{border-left:3px solid #81baf9;margin:12px 0;padding-left:16px}
 .worker-result b{color:var(--sub);font-size:13px;font-weight:500}
 .worker-result p{font-size:18px;line-height:1.6}
+
+/* Keep setup optional: only a send attempt can reveal the inline reminder. */
+#mode{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#settings{white-space:nowrap;color:var(--ink)}
+#settings svg{vertical-align:-3px;margin-right:6px}
+#missing:not([hidden]){display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:8px 12px;margin-bottom:12px;border-radius:8px;background:#edf4ff;font-size:14px}
+#configure{background:none;padding:0;border:none;color:var(--ink);font-weight:600;text-decoration:underline;text-underline-offset:3px}
+#model-dialog{color:inherit;border:1px solid var(--line);border-radius:18px;width:min(456px,94vw);padding:clamp(18px,4vw,28px);box-shadow:0 20px 80px #122e572e}
+#model-dialog::backdrop{background:#11254859}
+.dialog-title,.modes,.remember,.modes label{display:flex;align-items:center;gap:8px}
+.dialog-title{justify-content:space-between;margin-bottom:18px}
+#close-settings{font:24px/1 sans-serif;color:var(--sub);border:0;padding:4px 8px}
+#model-form fieldset{padding:0;margin:0;border:none;min-width:0}
+.modes{background:#eff4fb;border-radius:10px;padding:4px;margin-bottom:16px}
+.modes label{flex:1;justify-content:center;padding:7px 0;color:var(--sub);cursor:pointer;font-size:14px}
+.modes input{position:absolute;opacity:0;width:1px;height:1px}
+.modes label:has(:checked){background:white;border-radius:7px;box-shadow:0 1px 4px #0b39631a;color:var(--ink);font-weight:600}
+.modes label:focus-within,#model-form input:focus-visible{outline:2px solid var(--ink);outline-offset:1px}
+#connection label:not(.remember){display:block;font-size:14px;margin-bottom:14px}
+#connection span{color:var(--sub);font-size:12px;margin-left:3px}
+#connection input:not([type=checkbox]){display:block;width:100%;color:inherit;font:inherit;margin-top:5px;padding:9px 11px;border:1px solid #bdcce0;border-radius:8px}
+.remember,#model-form p{color:var(--sub);font-size:13px}
+.remember input{margin:0;accent-color:var(--ink)}
+#model-form p:not(:empty){margin-top:10px}
+#settings-status{color:var(--ink)}#settings-status.error{color:#a33125}
+#model-form footer{justify-content:flex-end;gap:8px;border-top:1px solid var(--line);padding-top:18px;margin-top:18px}
+#test-model{margin-right:auto;color:var(--ink)}
+@media(max-width:440px){#model-form footer button{padding:7px 10px}#settings{padding:6px 8px}#mode{font-size:12px}header{gap:6px}}

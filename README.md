@@ -14,31 +14,35 @@ LoopKite 1.0 是一个面向 Python 3.11+ 的智能体运行时。一次任务�
 
 ## 快速启动
 
-在仓库根目录用 [uv](https://docs.astral.sh/uv/) 安装工作区。下文示例使用 PowerShell 7。首次同步会创建本地 `.venv`，不需要激活。
+在 Windows x64 上，用 PowerShell 7.4 或更高版本从仓库根目录运行以下命令。首次初始化会下载并校验便携版 CPython 3.13 和依赖，将解释器放在 `python\`。不需要预装 Python、创建虚拟环境或修改 PATH。
 
 ```powershell
-uv sync --locked --all-packages --all-extras
-uv run --no-sync loopkite-web --demo
+.\scripts\setup_python.ps1
+.\python\python.exe -m loopkite_web
 ```
 
-打开 <http://127.0.0.1:8765>，点击「计算 24 × 17」再运行。预期输出 `[offline] 408`，右侧可以看到两轮模型接口调用和一次工具执行。用 Ctrl+C 停止服务。
+如果使用已打包的 Windows ZIP，请完整解压，在其中的 `LoopKite` 目录双击 `loopkite-web.exe`，无需初始化。下文的开发命令针对源码目录。
+
+Web 服务启动后自动打开 <http://127.0.0.1:8765>（加 `--no-browser` 可关闭自动打开）。没有模型也能进入工作台；首次尝试发送时才会提示配置，草稿保留，不会自动补发。可从右上角「模型设置」连接模型，或选择「离线演示」并应用，再点击「计算 24 × 17」运行。预期输出 `[offline] 408`。用 Ctrl+C 停止服务。
+
+双击 `loopkite.exe` 或运行 `.\python\python.exe -m loopkite_cli` 可直接进入终端。未配置模型时仍可执行 `/tools` 等本地命令；发送消息或请求模型压缩时会提示如何配置，并保留交互会话。
 
 `--demo` 不连接模型。它只识别 `/tool 工具名 JSON对象`，其余消息会原样回显。工具仍然实际运行，不要把演示模式当作沙箱。下面的例子不需要网络或密钥。
 
 ```powershell
-uv run --no-sync loopkite --demo '/tool calculate {"left":24,"op":"*","right":17}'
-uv run --no-sync loopkite --demo --store .loopkite/chat.sqlite3
+.\python\python.exe -m loopkite_cli --demo '/tool calculate {"left":24,"op":"*","right":17}'
+.\python\python.exe -m loopkite_cli --demo --store .loopkite/chat.sqlite3
 ```
 
 交互模式可用 `/tools`、`/resume`、`/remember 标签 正文`、`/fork 新分支`、`/switch 分支` 和 `/quit`。后两个分支命令以及记忆需要 `--store`；先完成至少一轮再创建分支。未指定存储时，仅在进程内保留上下文。Web 不使用 CLI 的数据库。
 
 > [!NOTE]
-> 根项目只管理工作区，包位于 `packages/`。修改依赖后重新同步所有成员。只需要通用终端时，可在独立检出中执行 `uv sync --locked --package loopkite-cli`；这不会安装医疗插件。`--no-sync` 使用当前环境，不对其裁剪。
+> 初始化脚本以可编辑方式安装 `packages/` 下的八个包。改动 Python 源码后重启程序即可；修改依赖、包元数据或移动仓库后，请重新运行初始化脚本。医疗插件只有在传入 `--plugin medical` 时才启用。
 
 ## 一次跑通检索和委派
 
 ```powershell
-uv run --no-sync loopkite-web --demo --workers --plugin medical --document examples/public-notes.md
+.\python\python.exe -m loopkite_web --demo --workers --plugin medical --document examples/public-notes.md
 ```
 
 先停止已占用默认端口的预览，或给新命令加 `--port 8766`。在工作台选择「检索文档」，运行后应看到 `KT-17` 和 `[public-notes.md#p1:0]`。再新建会话并运行「并行计算」，两个子任务分别得到 24 和 36，右侧显示完成数和执行轨迹。可用「导出记录」下载当前任务的 JSONL 事件，再交给 `loopkite-eval`。
@@ -52,8 +56,8 @@ uv run --no-sync loopkite-web --demo --workers --plugin medical --document examp
 LoopKite 在每次模型请求前重新计算输入预算。历史、会话摘要和长期笔记各自独立：**压缩不删除原始会话，摘要不会自动变成长期记忆**。
 
 ```powershell
-uv run --no-sync python examples/context_memory.py
-uv run --no-sync loopkite --demo --store .loopkite/context-demo.sqlite3 --context-tokens 8192 --reserve-tokens 1024
+.\python\python.exe examples/context_memory.py
+.\python\python.exe -m loopkite_cli --demo --store .loopkite/context-demo.sqlite3 --context-tokens 8192 --reserve-tokens 1024
 ```
 
 第一行用同一组模拟问答比较两种窗口设置，并检查重开会话后的摘要和笔记范围。第二行启动交互终端，可逐行输入：
@@ -85,7 +89,7 @@ uv run --no-sync loopkite --demo --store .loopkite/context-demo.sqlite3 --contex
 ## Agent Core
 
 ```powershell
-uv run --no-sync python examples/agent_core.py
+.\python\python.exe examples/agent_core.py
 ```
 
 这个示例先算出 `42`，再模拟「工具已经成功，生成回答时服务繁忙」。最后应看到 `Recovered: local-1 executions: 1`：恢复没有再次执行工具。示例在内存中生成虚构回执，不连接外部服务。
@@ -99,13 +103,15 @@ uv run --no-sync python examples/agent_core.py
 
 ## 接入模型
 
-不加 `--demo` 时需要支持 Chat Completions、工具调用的服务；交互和 Web 还要求支持流式输出与用量选项。下面假设你已经在本机启动模型服务。替换模型名和端口，不会自动下载模型。
+Web 可在「模型设置」中填写服务地址、模型名称和可选的 API Key。测试连接只发送固定短消息，不会发送草稿或调用工具。更换模型后使用新会话。勾选记住设置后，仅在用户目录的 `.loopkite/web-model.json` 记录地址、名称及是否需要密钥；密钥仅保存在服务进程内，重启后需重新输入。用 `--demo` 启动的 Web 固定为离线演示。
+
+CLI 从环境变量读取模型。Web 启动时也优先读取环境变量，不会把网页中输入的密钥共享给 CLI。使用真实模型时需要支持 Chat Completions、工具调用的服务；交互和 Web 还要求支持流式输出与用量选项。下面假设你已经在本机启动模型服务。替换模型名和端口，不会自动下载模型。
 
 ```powershell
 $env:LOOPKITE_BASE_URL = 'http://127.0.0.1:8000/v1'
 $env:LOOPKITE_MODEL = 'your-served-model'
 # 如需鉴权，通过环境变量 LOOPKITE_API_KEY 提供密钥。
-uv run --no-sync loopkite --workers '用计算工具求 19 + 23'
+.\python\python.exe -m loopkite_cli --workers '用计算工具求 19 + 23'
 ```
 
 `--workers` 添加一层可委派的子任务。子任务共享模型、使用独立会话和预算，不继承 MCP 连接或需审批工具。是否委派由模型决定。
@@ -132,8 +138,8 @@ asyncio.run(main())
 `--document` 可重复传入 UTF-8 Markdown、纯文本或可提取文字的 PDF。默认在内存中使用 BM25，不需要向量服务。引用 `public-notes.md#p1:0` 表示第一页中偏移为 0 的文本块。源文件名应唯一。
 
 ```powershell
-uv run --no-sync loopkite --demo --document examples/public-notes.md '/tool search_documents {"query":"筛选"}'
-uv run --no-sync loopkite-web --demo --plugin medical --document examples/public-notes.md
+.\python\python.exe -m loopkite_cli --demo --document examples/public-notes.md '/tool search_documents {"query":"筛选"}'
+.\python\python.exe -m loopkite_web --demo --plugin medical --document examples/public-notes.md
 ```
 
 第二行启用独立的 `loopkite-medical`。点击「检索文档」可以定位模拟记录 KT-17。插件还提供 `literature_review` 技能；默认不连接外站。切换到真实模型前，先了解[外部工具和数据边界](docs/architecture.md#外部工具与数据边界)。
@@ -144,16 +150,16 @@ uv run --no-sync loopkite-web --demo --plugin medical --document examples/public
 使用 `--index` 保存到本地 SQLite 文件。第二次打开不需要再次传文档；要刷新同名来源，再传一次 `--document`。通用索引与医疗插件的命名空间分开。
 
 ```powershell
-uv run --no-sync loopkite --demo --index .loopkite/research.sqlite3 --document examples/public-notes.md '/tool search_documents {"query":"复核"}'
-uv run --no-sync loopkite --demo --index .loopkite/research.sqlite3 '/tool read_citation {"citation":"public-notes.md#p1:0"}'
+.\python\python.exe -m loopkite_cli --demo --index .loopkite/research.sqlite3 --document examples/public-notes.md '/tool search_documents {"query":"复核"}'
+.\python\python.exe -m loopkite_cli --demo --index .loopkite/research.sqlite3 '/tool read_citation {"citation":"public-notes.md#p1:0"}'
 ```
 
 ## 评测
 
 ```powershell
-uv run --no-sync python examples/evaluate_local.py
-uv run --no-sync loopkite --demo --trace run.jsonl '/tool calculate {"left":6,"op":"*","right":7}'
-uv run --no-sync loopkite-eval run.jsonl
+.\python\python.exe examples/evaluate_local.py
+.\python\python.exe -m loopkite_cli --demo --trace run.jsonl '/tool calculate {"left":6,"op":"*","right":7}'
+.\python\python.exe -m loopkite_eval run.jsonl
 ```
 
 第一个示例验证三条任务和三条检索标注。预期的未知工具拒绝算一次工具失败，但任务判定为通过。它验证指标流程，不代表模型准确率。`loopkite-eval` 汇总 JSONL 中所有运行；可通过 `--rates 输入单价 缓存单价 输出单价` 提供每百万 Token 的单价。无用量时不猜测 Token 数。
@@ -161,8 +167,8 @@ uv run --no-sync loopkite-eval run.jsonl
 ### 批量判分与回归检查
 
 ```powershell
-uv run --no-sync loopkite-bench examples/bench.jsonl --document examples/public-notes.md --workers --repeat 3 --concurrency 2 --min-pass 1
-uv run --no-sync loopkite-bench examples/medical_demo.jsonl --document examples/public-notes.md --plugin medical --min-pass 1
+.\python\python.exe -m loopkite_cli.bench examples/bench.jsonl --document examples/public-notes.md --workers --repeat 3 --concurrency 2 --min-pass 1
+.\python\python.exe -m loopkite_cli.bench examples/medical_demo.jsonl --document examples/public-notes.md --plugin medical --min-pass 1
 ```
 
 `loopkite-bench` 默认使用离线模型。只有指定 `--live` 才会向配置的模型发起真实请求。两个内置数据集只检查工具和管线，不能衡量医学正确性。基线和回归命令、指标含义见[评测指南](docs/evaluation.md)。
@@ -170,11 +176,14 @@ uv run --no-sync loopkite-bench examples/medical_demo.jsonl --document examples/
 ## 开发与验证
 
 ```powershell
-uv run --no-sync python dev.py test -v
-uv run --no-sync ruff check .
-uv run --no-sync ruff format --check .
-uv build --all-packages --wheel --out-dir dist
-uv run --no-sync python scripts/verify_wheels.py dist
+.\python\python.exe dev.py test -v
+.\python\python.exe -m ruff check .
+.\python\python.exe -m ruff format --check .
+$packages = (Get-ChildItem -Directory .\packages\loopkite-*).FullName
+.\python\python.exe -m pip wheel --no-index --no-deps --no-build-isolation --wheel-dir dist @packages
+.\python\python.exe scripts/verify_wheels.py dist
 ```
+
+用 `.\scripts\build_windows.ps1` 生成并验证 Windows x64 便携包，详见[构建说明](docs/operations.md#工作台与发布检查)。
 
 [架构与扩展示例](docs/architecture.md) 说明了会话树、Tool RAG、MCP、权限、评测口径和当前限制。所有内置示例默认不需要真实 API 凭据。

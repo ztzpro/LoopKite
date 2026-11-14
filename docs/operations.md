@@ -2,12 +2,16 @@
 
 ## 安装与升级
 
-在仓库根目录运行 `uv sync --locked --all-packages --all-extras`。这会在当前工作区同步八个发行包以及可选的 MCP 客户端，不会安装或启动 ToolUniverse。用 `uv run --no-sync loopkite --version` 核对安装元数据，不要把可编辑工作区和不同版本的 wheel 混装。
+在 Windows x64 的 PowerShell 7.4+ 中，从仓库根目录运行 `.\scripts\setup_python.ps1`。首次运行需要联网和系统自带的 `tar.exe`。脚本从 `build\downloads` 复用经 SHA-256 校验的便携 CPython 压缩包，把解释器和 pip 安装的依赖放在项目 `python\` 下，不修改系统 PATH。可在 IDE 中选择 `python\python.exe`。如果此目录已有其他 Python，请先手动移走，脚本不会覆盖它。
+
+`requirements.txt` 锁定 Windows x64、CPython 3.13 的运行依赖（含 MCP 客户端）；`requirements-dev.txt` 和 `requirements-build.txt` 分别增加开发和打包工具。升级依赖时同步检查包内 `pyproject.toml` 的版本范围和对应 requirements 的版本、wheel 哈希。可用 `.\python\python.exe -m pip hash <wheel路径>` 计算已核对来源的 wheel 哈希。其他平台按各包的 `pyproject.toml` 安装，不复用 Windows 专用锁定文件。
+
+开发环境会以可编辑方式安装八个本地包，不会安装或启动 ToolUniverse。用 `.\python\python.exe -m loopkite_cli --version` 核对安装元数据。下列命令行入口位于 `python\Scripts\`，也可以像示例一样按模块启动。
 
 | 入口 | 能力 | 什么时候需要外部服务 |
 |---|---|---|
-| `loopkite` | 单次任务、交互终端、分支、笔记、MCP | 未加 `--demo` 时调用模型，显式配置 MCP 时连接工具服务 |
-| `loopkite-web` | 本地对话和执行轨迹 | 未加 `--demo` 时调用模型 |
+| `loopkite` | 单次任务、交互终端、分支、笔记、MCP | 发送消息或请求模型摘要时使用已配置的模型；显式配置 MCP 时连接工具服务 |
+| `loopkite-web` | 本地对话和执行轨迹 | 应用真实模型后发送消息，或点击「测试连接」时 |
 | `loopkite-eval` | 汇总现有 JSONL 事件 | 无 |
 | `loopkite-bench` | 按案例运行和回归检查 | 指定 `--live` 时调用模型 |
 
@@ -33,7 +37,7 @@ for hit in kb.search("筛选", k=3, per_source=1):
 
 ## 两种并行方式
 
-`uv run --no-sync python examples/parallel_research.py` 演示宿主直接控制两项并行查询。另一种做法是通过 `--workers --worker-concurrency 3` 让主模型自主使用 `delegate` 或 `delegate_many`。两个入口使用同一套受限子任务组。
+`.\python\python.exe examples/parallel_research.py` 演示宿主直接控制两项并行查询。另一种做法是通过 `--workers --worker-concurrency 3` 让主模型自主使用 `delegate` 或 `delegate_many`。两个入口使用同一套受限子任务组。
 
 ```python
 from loopkite_ai import DemoModel
@@ -56,12 +60,15 @@ async def run_jobs():
 工作台只绑定 `127.0.0.1`，面向单个可信用户，没有多租户认证。`POST /api/run` 返回 SSE，`POST /api/control` 需要当前 `session`、`run_id` 及 `steer`、`follow_up` 或 `cancel` 动作。两个接口都需要请求头 `X-LoopKite: 1`。会话过期或请求结束后不能复用旧控制指令。网页「导出记录」只导出本次任务的带序号事件，不含正文；工具名、ID 与耗时依然可能敏感。
 
 ```powershell
-uv run --no-sync python dev.py test
-uv run --no-sync ruff check .
-uv run --no-sync ruff format --check .
-uv pip check
-uv build --all-packages --wheel --out-dir dist
-uv run --no-sync python scripts/verify_wheels.py dist
+.\python\python.exe dev.py test
+.\python\python.exe -m ruff check .
+.\python\python.exe -m ruff format --check .
+.\python\python.exe -m pip check
+$packages = (Get-ChildItem -Directory .\packages\loopkite-*).FullName
+.\python\python.exe -m pip wheel --no-index --no-deps --no-build-isolation --wheel-dir dist @packages
+.\python\python.exe scripts/verify_wheels.py dist
 ```
 
-校验脚本读取当前工作区版本，校验八个 wheel 的 ZIP 完整性、元数据、内部依赖、入口点和静态资源。它不会执行发布。单独安装通用部分时，不安装 `loopkite-medical`，不声明 `loopkite-core[mcp]`；相关测试会跳过。使用真实服务之前还需要在授权环境核对模型兼容性、数据出境规则、MCP 工具名称和费用。
+校验脚本读取根目录的项目版本，校验八个 wheel 的 ZIP 完整性、元数据、内部依赖、入口点和静态资源。它不会执行发布。单独安装通用部分时，不安装 `loopkite-medical`，不声明 `loopkite-core[mcp]`；相关测试会跳过。使用真实服务之前还需要在授权环境核对模型兼容性、数据出境规则、MCP 工具名称和费用。
+
+要生成 Windows x64 便携包，运行 `.\scripts\build_windows.ps1`。脚本在 `build\` 下单独解压一份 Python，安装锁定的构建依赖和已校验的本地 wheel，运行单元测试，再用 PyInstaller 打包 CLI 和 Web。脚本会解压 ZIP 并离线验证两个入口、文档检索、插件和 Web 流式响应。验证通过后，`dist\` 下会生成 `LoopKite\`、版本化 ZIP 及 `.sha256`。分发时使用 ZIP，不要单独复制 EXE。此过程不依赖开发用的 `python\`，也不会发布到远程。

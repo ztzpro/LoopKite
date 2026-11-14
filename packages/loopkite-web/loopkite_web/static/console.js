@@ -2,7 +2,7 @@ const $ = id => document.getElementById(id);
 let session = null, controller = null, runId = null, stopped = false;
 const children = new Map();
 const trace = [];
-let offline = false;
+let offline = false, profile;
 $("export").onclick = () => {
   if (!trace.length) return;
   const url = URL.createObjectURL(new Blob([trace.join("\n") + "\n"], {type:"application/x-ndjson"}));
@@ -89,10 +89,14 @@ function clearMetrics() {
 function example(label, prompt) {
   node("samples", "button", label).onclick = () => {$("prompt").value = prompt; $("prompt").focus();};
 }
-async function initialize() {
-  const info = await (await fetch("/api/info")).json();
+function applyInfo(info) {
+  profile = info;
   offline = info.demo;
-  $("mode").textContent = info.demo ? "离线演示" : "模型已配置";
+  $("settings").hidden = !info.editable;
+  $("mode").textContent = info.demo ? "离线演示" : info.configured ? info.name || "模型已配置" : "";
+  $("missing").hidden = true;
+  $("tools").replaceChildren();
+  $("samples").replaceChildren();
   $("hint").textContent = info.demo ? "当前不调用模型。试试工具示例，普通消息会原样回显。" : "使用右侧工具处理任务。请勿输入患者资料或其他敏感信息。";
   for (const name of info.tools) node("tools", "li", name);
   example("计算 24 × 17", info.demo ? '/tool calculate {"left":24,"op":"*","right":17}' : "请使用工具计算 24 × 17");
@@ -104,11 +108,20 @@ async function initialize() {
   }
   $("run").disabled = false;
 }
-$("reset").onclick = () => {
+async function initialize() {
+  const response = await fetch("/api/info");
+  if (!response.ok) throw Error("服务不可用");
+  applyInfo(await response.json());
+}
+function resetSession() {
   session = null;
+  $("missing").hidden = true;
   $("thread").replaceChildren(intro);
   clearMetrics();
   $("state").textContent = "等待任务";
+}
+$("reset").onclick = () => {
+  resetSession();
   $("prompt").value = "";
 };
 const intro = $("intro");
@@ -175,24 +188,112 @@ function consume(item, output) {
   }
   $("thread").scrollTop = $("thread").scrollHeight;
 }
-document.querySelector("form").onsubmit = async e => {
+const dialog = $("model-dialog");
+function modelStatus(text, error = false) {
+  $("settings-status").classList.toggle("error", error);
+  $("settings-status").textContent = text;
+}
+function updateForm() {
+  const demo = $("demo-mode").checked;
+  $("connection").hidden = $("connection").disabled = $("test-model").hidden = demo;
+  $("api-key").placeholder = profile.has_key && $("base-url").value.trim().replace(/\/+$/, "") === profile.base_url
+    ? "留空沿用当前密钥" : "可选，仅在本次服务运行期间使用";
+  $("demo-help").hidden = !demo;
+  modelStatus("");
+}
+$("settings").onclick = $("configure").onclick = () => {
+  $("demo-mode").checked = profile.demo;
+  $("live-mode").checked = !profile.demo;
+  $("base-url").value = profile.base_url;
+  $("model-name").value = profile.name;
+  $("remember").checked = profile.remember;
+  $("switch-warning").hidden = !session;
+  updateForm();
+  dialog.showModal();
+  if (!profile.demo) $(profile.name && profile.base_url ? "api-key" : "base-url").focus();
+};
+$("model-form").oninput = event => {
+  if (event.target === $("base-url")) $("api-key").value = "";
+  updateForm();
+};
+$("close-settings").onclick = $("cancel-settings").onclick = () => dialog.close();
+dialog.oncancel = e => { if ($("model-options").disabled) e.preventDefault(); };
+dialog.onclose = () => { $("api-key").value = ""; $("prompt").focus(); };
+function headers() {
+  return {"Content-Type":"application/json", "X-LoopKite":"1", "X-LoopKite-Revision":profile.revision};
+}
+async function configure(test) {
+  if (!$("model-form").reportValidity() || $("model-options").disabled) return;
+  const config = $("demo-mode").checked ? {demo:true} : {
+    base_url:$("base-url").value.trim(), name:$("model-name").value.trim(),
+    api_key:$("api-key").value.trim() || null, remember:$("remember").checked
+  };
+  const busy = ["model-options", "test-model", "apply-model", "cancel-settings", "close-settings"];
+  busy.forEach(id => $(id).disabled = true);
+  modelStatus(test ? "正在测试连接…" : "正在应用设置…");
+  try {
+    const res = await fetch(test ? "/api/model/test" : "/api/model", {
+      method:"POST", headers:headers(), body:JSON.stringify(config)
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      if (data.detail === "model_changed") {
+        await initialize();
+        resetSession();
+        dialog.close();
+        $("notice").textContent = "模型设置已在其他窗口更改，请确认后重试。";
+        return;
+      }
+      return modelStatus(data.detail, true);
+    }
+    if (test) return modelStatus("连接成功");
+    resetSession();
+    applyInfo(data);
+    dialog.close();
+    $("notice").textContent = $("prompt").value.trim() ? "设置已应用。确认内容后请重新发送。" : "设置已应用";
+  } catch {
+    modelStatus("无法连接工作台，请检查本地服务。", true);
+  } finally {
+    busy.forEach(id => $(id).disabled = false);
+  }
+}
+$("test-model").onclick = () => configure(true);
+$("model-form").onsubmit = e => { e.preventDefault(); configure(false); };
+$("composer").onsubmit = async e => {
   e.preventDefault();
   if (controller) return sendControl("cancel");
   const text = $("prompt").value.trim();
-  if (!text) return;
+  if (!text || !profile) return;
+  if (!profile.configured) {
+    $("missing").hidden = false;
+    $("prompt").focus();
+    return;
+  }
   controller = new AbortController();
-  intro.remove();
-  clearMetrics();
-  $("state").textContent = "运行中";
-  $("reset").disabled = true;
+  $("reset").disabled = $("settings").disabled = true;
   $("run").textContent = "停止";
-  $("prompt").value = "";
-  node("thread", "article", text, "user");
-  const output = node("thread", "article", "", "answer");
+  $("notice").textContent = "";
+  let output;
   try {
-    const response = await fetch("/api/run", {method:"POST", headers:{"Content-Type":"application/json", "X-LoopKite":"1"},
+    const response = await fetch("/api/run", {method:"POST", headers:headers(),
       body:JSON.stringify({session,text}), signal:controller.signal});
+    if (response.status === 409) {
+      const {detail} = await response.json();
+      if (detail === "model_not_configured" || detail === "model_changed") {
+        await initialize();
+        resetSession();
+        $("missing").hidden = profile.configured;
+        if (profile.configured) $("notice").textContent = "模型设置已更改，请确认后重新发送。";
+        return;
+      }
+    }
     if (!response.ok) throw Error(response.status === 404 ? "会话已过期，请新建会话" : `请求失败 (${response.status})`);
+    intro.remove();
+    clearMetrics();
+    $("state").textContent = "运行中";
+    if ($("prompt").value.trim() === text) $("prompt").value = "";
+    node("thread", "article", text, "user");
+    output = node("thread", "article", "", "answer");
     const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
     let buffer = "", completed = false;
     while (true) {
@@ -210,15 +311,17 @@ document.querySelector("form").onsubmit = async e => {
     if (!completed) throw Error('连接中断，任务可能尚未完成');
   } catch (err) {
     $("state").textContent = err.name === "AbortError" ? "已停止" : "请求失败";
-    output.textContent += "\n" + (err.name === "AbortError" ? "已停止" : err.message);
+    const message = err.name === "AbortError" ? "已停止" : err.message;
+    if (output) output.textContent += "\n" + message;
+    else $("notice").textContent = message;
   } finally {
     runId = null;
     controls(false);
-    $("notice").textContent = "";
+    if (output) $("notice").textContent = "";
     $("steer").disabled = $("follow").disabled = false;
     controller = null;
     $("run").textContent = "运行 ↗";
-    $("reset").disabled = false;
+    $("reset").disabled = $("settings").disabled = false;
     $("prompt").focus();
   }
 };

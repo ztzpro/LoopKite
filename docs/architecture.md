@@ -100,7 +100,7 @@ my_domain = "my_package:plugin"
 需要 `loopkite-core[mcp]`。使用已配置的可信 Streamable HTTP 服务，并按服务实际公开的名称列出白名单。以下命令中的地址是示例；LoopKite 不安装或启动 ToolUniverse。
 
 ```powershell
-uv run --no-sync loopkite --plugin medical --mcp-url http://127.0.0.1:8001/mcp --allow-tool PubMed_search_articles --defer-tools
+.\python\python.exe -m loopkite_cli --plugin medical --mcp-url http://127.0.0.1:8001/mcp --allow-tool PubMed_search_articles --defer-tools
 ```
 
 交互式 CLI 会显示实际参数并请求批准；非交互终端拒绝需要确认的调用。`--defer-tools` 将工具名和描述建成独立索引，先通过 `search_tools` 获取候选名，下一轮才暴露相应 schema。没有这个参数时直接暴露白名单中的工具。检索结果不能越过授权。

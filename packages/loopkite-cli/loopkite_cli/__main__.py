@@ -20,6 +20,27 @@ from loopkite_tools.library import check_paths, document_plugins, tool_ranker
 from .commands import handle
 
 
+class InteractiveModel:
+    """Keep local commands usable before a model is configured, including with --workers."""
+
+    def __init__(self):
+        self._client = None
+
+    def resolve(self):
+        try:
+            if self._client is None:
+                self._client = configured()
+            return self._client
+        except ValueError:
+            raise ValueError(
+                "模型未配置或配置无效。请设置 LOOPKITE_MODEL 和 LOOPKITE_BASE_URL 后重新启动，"
+                "或使用 --demo 离线演示。"
+            ) from None
+
+    async def complete(self, messages, tools=(), *, on_text=None):
+        return await self.resolve().complete(messages, tools, on_text=on_text)
+
+
 def parser():
     p = argparse.ArgumentParser(description="LoopKite · use a model endpoint or --demo")
     p.add_argument("--version", action="version", version="%(prog)s " + version("loopkite-cli"))
@@ -78,7 +99,10 @@ async def serve(args):
         memory_limit=args.memory_limit,
         result_cache_chars=args.result_cache_chars,
     )
-    model = configured(demo=args.demo)
+    model = configured(demo=True) if args.demo else InteractiveModel()
+    if args.prompt is not None and isinstance(model, InteractiveModel):
+        # A positional prompt is already a send. Fail before opening stores or connecting MCP.
+        model.resolve()
     store = Store(args.store, args.plugin or "general") if args.store else None
     branch = args.session
     async with AsyncExitStack() as stack:
@@ -153,8 +177,6 @@ async def serve(args):
                 continue
             parts = text.split(maxsplit=1)
             verb, arg = parts[0], parts[1] if len(parts) == 2 else ""
-            if await handle(agent, verb, arg):
-                continue
             if verb in ("/switch", "/fork"):
                 if not store or not arg.strip():
                     print("Specify --store and a command argument.")
@@ -167,6 +189,19 @@ async def serve(args):
                         continue
                 branch = arg
                 agent = build()
+                continue
+            model_summary = verb == "/compact" and arg.partition(" ")[0] == "--model"
+            if not model_summary and await handle(agent, verb, arg):
+                continue
+            # Reject an unsendable draft before Agent.run creates events or history.
+            if text != "/resume" and isinstance(model, InteractiveModel):
+                try:
+                    model.resolve()
+                except ValueError as exc:
+                    print(exc, file=sys.stderr)
+                    continue
+            if model_summary:
+                await handle(agent, verb, arg)
                 continue
             try:
                 if text == "/resume":
