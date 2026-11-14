@@ -10,7 +10,7 @@
 
 </div>
 
-LoopKite 是一个 Python 3.11+ 的智能体运行时。一次任务可以包含多轮模型请求、工具调用和追加指令。终端、Web 工作台和 Python 程序共用同一个循环。运行时不知道什么是医学文献，也不依赖 LangChain 或 LangGraph。
+LoopKite 1.0 是一个面向 Python 3.11+ 的智能体运行时。一次任务可以包含多轮模型请求、工具调用和追加指令。终端、Web 工作台和 Python 程序共用同一个循环。运行时不知道什么是医学文献，也不依赖 LangChain 或 LangGraph。
 
 ## 快速启动
 
@@ -35,9 +35,21 @@ uv run --no-sync loopkite --demo --store .loopkite/chat.sqlite3
 > [!NOTE]
 > 根项目只管理工作区，包位于 `packages/`。修改依赖后重新同步所有成员。只需要通用终端时，可在独立检出中执行 `uv sync --locked --package loopkite-cli`；这不会安装医疗插件。`--no-sync` 使用当前环境，不对其裁剪。
 
+## 一次跑通检索和委派
+
+```powershell
+uv run --no-sync loopkite-web --demo --workers --plugin medical --document examples/public-notes.md
+```
+
+先停止已占用默认端口的预览，或给新命令加 `--port 8766`。在工作台选择「检索文档」，运行后应看到 `KT-17` 和 `[public-notes.md#p1:0]`。再新建会话并运行「并行计算」，两个子任务分别得到 24 和 36，右侧显示完成数和执行轨迹。可用「导出记录」下载当前任务的 JSONL 事件，再交给 `loopkite-eval`。
+
+`--workers` 启用一层委派。真实模型运行时，可以在原输入框补充方向，选择「纠偏」或「排队追问」。离线任务通常很快，不需要人工干预。无医疗包时省略 `--plugin medical`，同一份文件仍能通过通用检索工具查询。
+
+参阅[检索、任务协作与本地验收](docs/operations.md)，了解如何从 0.3 升级，以及哪些操作会发起外部请求。
+
 ## 上下文与记忆
 
-0.3.0 在每次模型请求前重新计算输入预算。历史、会话摘要和长期笔记各自独立：**压缩不删除原始会话，摘要不会自动变成长期记忆**。
+LoopKite 在每次模型请求前重新计算输入预算。历史、会话摘要和长期笔记各自独立：**压缩不删除原始会话，摘要不会自动变成长期记忆**。
 
 ```powershell
 uv run --no-sync python examples/context_memory.py
@@ -129,6 +141,13 @@ uv run --no-sync loopkite-web --demo --plugin medical --document examples/public
 > [!WARNING]
 > 仅用于公开文献调研或合成数据实验，不用于临床诊断和处方。真实模型会收到问题及所用工具返回的片段；本地存储是明文。切勿上传患者资料、密钥或其他敏感内容。Web 仅供单用户回环地址使用，不得直接暴露到公网。
 
+使用 `--index` 保存到本地 SQLite 文件。第二次打开不需要再次传文档；要刷新同名来源，再传一次 `--document`。通用索引与医疗插件的命名空间分开。
+
+```powershell
+uv run --no-sync loopkite --demo --index .loopkite/research.sqlite3 --document examples/public-notes.md '/tool search_documents {"query":"复核"}'
+uv run --no-sync loopkite --demo --index .loopkite/research.sqlite3 '/tool read_citation {"citation":"public-notes.md#p1:0"}'
+```
+
 ## 评测
 
 ```powershell
@@ -137,7 +156,16 @@ uv run --no-sync loopkite --demo --trace run.jsonl '/tool calculate {"left":6,"o
 uv run --no-sync loopkite-eval run.jsonl
 ```
 
-第一个示例验证三条任务和三条检索标注。预期的未知工具拒绝算一次工具失败，但任务判定为通过。它验证指标流程，不代表模型准确率。`loopkite-eval` 汇总 JSONL 中所有运行；成本需通过 Python 接口显式提供单价。无用量时不猜测 Token 数。
+第一个示例验证三条任务和三条检索标注。预期的未知工具拒绝算一次工具失败，但任务判定为通过。它验证指标流程，不代表模型准确率。`loopkite-eval` 汇总 JSONL 中所有运行；可通过 `--rates 输入单价 缓存单价 输出单价` 提供每百万 Token 的单价。无用量时不猜测 Token 数。
+
+### 批量判分与回归检查
+
+```powershell
+uv run --no-sync loopkite-bench examples/bench.jsonl --document examples/public-notes.md --workers --repeat 3 --concurrency 2 --min-pass 1
+uv run --no-sync loopkite-bench examples/medical_demo.jsonl --document examples/public-notes.md --plugin medical --min-pass 1
+```
+
+`loopkite-bench` 默认使用离线模型。只有指定 `--live` 才会向配置的模型发起真实请求。两个内置数据集只检查工具和管线，不能衡量医学正确性。基线和回归命令、指标含义见[评测指南](docs/evaluation.md)。
 
 ## 开发与验证
 
@@ -145,7 +173,8 @@ uv run --no-sync loopkite-eval run.jsonl
 uv run --no-sync python dev.py test -v
 uv run --no-sync ruff check .
 uv run --no-sync ruff format --check .
-uv build --all-packages --wheel
+uv build --all-packages --wheel --out-dir dist
+uv run --no-sync python scripts/verify_wheels.py dist
 ```
 
 [架构与扩展示例](docs/architecture.md) 说明了会话树、Tool RAG、MCP、权限、评测口径和当前限制。所有内置示例默认不需要真实 API 凭据。

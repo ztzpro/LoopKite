@@ -93,7 +93,7 @@ async def display(agent, prompt, record):
 my_domain = "my_package:plugin"
 ```
 
-工厂 `plugin(*, documents=())` 返回 `Plugin`；命令行用 `--plugin my_domain` 启用。它和普通 Python 代码具有相同权限，不能加载不可信插件。`loopkite_tools.workspace(root, writable=False)` 仅为显式添加的文件能力，不是操作系统沙箱。默认客户端不开启 shell 和写文件工具。
+工厂 `plugin(*, documents=())` 返回 `Plugin`；若要配合 `--index`，还需接收 `knowledge=` 并向该对象导入文档。命令行用 `--plugin my_domain` 启用。它和普通 Python 代码具有相同权限，不能加载不可信插件。`loopkite_tools.workspace(root, writable=False)` 仅为显式添加的文件能力，不是操作系统沙箱。默认客户端不开启 shell 和写文件工具。
 
 ## 外部工具与数据边界
 
@@ -121,8 +121,8 @@ async def research(model, approve, server_url, question):
 
 ## 检索与评测
 
-- `KnowledgeBase()` 适合小型语料。按字符分块并保留页码与偏移；重建同名来源覆盖旧索引。没有 OCR、向量数据库或后台增量任务。
+- `KnowledgeBase()` 适合小型语料。按字符分块并保留页码与偏移；重建同名来源覆盖旧索引。可以通过 `path` 将文本块、章节和向量保存在 SQLite，仍使用内存检索，不包含 OCR、近似向量数据库或目录监听器。
 - 配置 `KnowledgeBase(embed=Embeddings(model, base_url, api_key))` 后会向该服务发送整段文本和查询。`mode="dense"` 使用余弦相似度；`mode="hybrid"` 在两路候选上做 RRF。可注入 `rerank(query, texts)` 和 `rewrite(query)`，不内置大型模型。
 - `loopkite_tools.library.tool_ranker(index, tools)` 给延迟加载工具单独建索引。在 Python 中通过 `Agent(..., rank_tools=...)` 传入，可替换为混合检索；不要复用文档索引。
 - `loopkite_eval.report` 只计算顶层任务的耗时分位数，累计父子请求的工具调用和 Token。传 `Rates(input, cached, output)` 时按每百万 Token 单价计算；缓存部分不重复计费。`evaluate` 由调用方提供判分规则；`benchmark` 比较按来源 ID 标注的 Recall@K、MRR 和 NDCG。
-- `loopkite_core.tasks.schedule` 仅提供进程内延迟和周期运行，退出异步上下文会取消任务，不提供跨进程故障恢复。Web 历史只保留在服务进程中，最多保留 32 个会话。
+- `loopkite_core.Team` 给宿主提供有并发上限的子任务组，`loopkite_core.tasks.workers` 将委派能力作为工具提供给模型。`loopkite_core.tasks.schedule` 仅提供进程内延迟和周期运行，退出异步上下文会取消任务，不提供跨进程故障恢复。Web 历史只保留在服务进程中，最多保留 32 个会话。
