@@ -53,7 +53,7 @@ def inspect_wheels(directory):
             if name == "loopkite-web":
                 resources.update(
                     f"{module}/static/{item}"
-                    for item in ("index.html", "console.js", "console.css")
+                    for item in ("index.html", "console.js", "console.css", "tools.js", "tools.css")
                 )
             if name == "loopkite-medical":
                 resources.add("loopkite_medical/review.md")

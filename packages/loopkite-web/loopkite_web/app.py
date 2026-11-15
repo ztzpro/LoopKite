@@ -3,7 +3,7 @@
 import asyncio
 import json
 from collections import OrderedDict
-from contextlib import aclosing
+from contextlib import aclosing, asynccontextmanager
 from pathlib import Path
 from typing import Literal
 from uuid import uuid4
@@ -16,14 +16,16 @@ from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from loopkite_ai import DemoModel, Message, ModelBusy, ProtocolError
 from loopkite_core import Agent, LimitExceeded
-from loopkite_core.plugins import Plugin, compose
-from loopkite_core.tasks import workers
 from loopkite_eval import report
-from loopkite_tools import arithmetic
+from loopkite_rag import KnowledgeBase
+from loopkite_tools.library import check_paths
+from loopkite_tools.management import ToolManager, discover_server
+from loopkite_tools.profiles import Server, ToolProfile, installed_plugins
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .settings import ModelSettings, initial_model
+from .tool_ui import ApprovalChannel, Decision, ToolChange, choose_paths
 
 STATIC = Path(__file__).with_name("static")
 
@@ -58,11 +60,18 @@ class Prompt(BaseModel):
 
 
 def create_app(
-    model=None, *, plugins=(), demo=False, context=None, worker_count=0, settings_path=None
+    model=None,
+    *,
+    plugins=(),
+    demo=False,
+    context=None,
+    worker_count=None,
+    settings_path=None,
+    tool_profile=None,
+    tools_path=None,
+    index=None,
+    tool_warning="",
 ):
-    app = FastAPI(title="LoopKite", docs_url=None, redoc_url=None)
-    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "[::1]"])
-    base = [Plugin("basic", (arithmetic(),)), *plugins]
     if demo and model is None:
         model = DemoModel()
     fixed = model is not None
@@ -70,24 +79,36 @@ def create_app(
     if not fixed:
         settings, model = initial_model(settings_path)
     revision = uuid4().hex
-
-    def options(current):
-        opts = compose(base)
-        if not worker_count:
-            return opts
-        child_tools = [t for t in opts["tools"] if t.delegable and not t.approval]
-        pool = workers(
-            current,
-            tools=child_tools,
-            instructions=opts["system"],
-            context=context,
-            concurrency=worker_count,
+    plugins = tuple(plugins)
+    if tool_profile is None:
+        tool_profile = (
+            ToolProfile.load(tools_path)
+            if tools_path
+            else ToolProfile(workers=worker_count != 0, concurrency=worker_count or 3)
         )
-        return compose([*base, pool])
-
-    opts = options(model)
+    manager = ToolManager(tool_profile, KnowledgeBase, plugins=plugins, index=index)
+    opts = manager.bind(model, context)
     active = {}
     sessions = OrderedDict()
+    pending = {}
+    picker = asyncio.Lock()
+    applying = False
+
+    @asynccontextmanager
+    async def lifespan(_app):
+        nonlocal opts, tool_warning
+        if manager.profile.servers:
+            await manager.load_servers(tolerate_failure=True)
+            try:
+                opts = manager.bind(model, context)
+            except ValueError:
+                manager.remote.clear()
+                opts = manager.bind(model, context)
+                tool_warning = "MCP 工具命名冲突，已停用远程工具。"
+        yield
+
+    app = FastAPI(title="LoopKite", docs_url=None, redoc_url=None, lifespan=lifespan)
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "[::1]"])
 
     @app.middleware("http")
     async def local_requests(request: Request, call_next):
@@ -117,11 +138,18 @@ def create_app(
             "has_key": bool(settings.key),
             "remember": settings.remember,
             "revision": revision,
-            "tools": [tool.name for tool in opts["tools"]],
+            "tools": [tool["name"] for tool in manager.catalog],
+            "catalog": manager.catalog,
+            "tool_warning": tool_warning
+            or ("连接失败：" + "、".join(manager.failures) if manager.failures else ""),
         }
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(request: Request, exc: RequestValidationError):
+        if request.url.path.startswith("/api/tools"):
+            return JSONResponse(
+                {"detail": "请检查路径、并发数、服务地址和工具白名单。"}, status_code=422
+            )
         if request.url.path.startswith("/api/model"):
             # FastAPI's default validation response may echo the input, including credentials.
             return JSONResponse({"detail": "请检查模型设置的格式。"}, status_code=422)
@@ -159,8 +187,8 @@ def create_app(
     @app.post("/api/model")
     async def change_model(config: ModelSettings, request: Request):
         nonlocal model, settings, opts, revision
-        if active:
-            raise HTTPException(409, "请等当前任务结束后再切换模型。")
+        if active or applying:
+            raise HTTPException(409, "请等当前任务或工具更新结束后再切换模型。")
         selected = candidate(config, request)
         if config.demo:
             config = ModelSettings(demo=True)
@@ -173,10 +201,90 @@ def create_app(
             except OSError:
                 raise HTTPException(500, "无法更新本机设置，请检查目录权限。") from None
         # Worker tools capture the model. Never send previous conversations to a new endpoint.
-        opts = options(selected)
+        opts = manager.bind(selected, context)
         model, settings, revision = selected, config, uuid4().hex
         sessions.clear()
         return await info()
+
+    @app.get("/api/tools")
+    async def tools(request: Request):
+        check_revision(request)
+        return {
+            "profile": manager.profile.model_dump(),
+            "plugins": installed_plugins(),
+            "sources": manager.sources,
+            "persistent": tools_path is not None and index is None,
+            "indexed": index is not None,
+            "failures": manager.failures,
+        }
+
+    @app.post("/api/tools/pick/{kind}")
+    async def pick(kind: Literal["folder", "documents"], request: Request):
+        check_revision(request)
+        if picker.locked():
+            raise HTTPException(409, "本机已有选择窗口。")
+        try:
+            async with picker:
+                return {"paths": await asyncio.to_thread(choose_paths, kind)}
+        except Exception as exc:
+            raise HTTPException(422, "本机无法打开选择窗口，请手动输入绝对路径。") from exc
+
+    @app.post("/api/tools/discover")
+    async def discover(server: Server, request: Request):
+        check_revision(request)
+        try:
+            listing = await discover_server(server)
+            return {"tools": list(listing.values())}
+        except Exception as exc:
+            raise HTTPException(502, "无法发现工具，请检查 MCP 地址、服务状态和工具名称。") from exc
+
+    @app.post("/api/tools")
+    async def update_tools(change: ToolChange, request: Request):
+        nonlocal manager, opts, revision, applying, tool_warning
+        check_revision(request)
+        if active or applying:
+            raise HTTPException(409, "请等当前任务或工具更新结束后再应用。")
+        if change.remember and (tools_path is None or index is not None):
+            raise HTTPException(422, "当前运行环境不支持持久化。")
+        selected = change.profile
+        if index and (
+            selected.documents != manager.profile.documents
+            or selected.plugin != manager.profile.plugin
+        ):
+            raise HTTPException(422, "已通过 --index 挂载的资料请在启动时管理。")
+        applying = True
+        try:
+            check_paths([Path(p) for p in selected.documents], config=tools_path, index=index)
+            # An attached SQLite index was ingested at launch. Do not re-write it on a toggle.
+            profile = selected.model_copy(update={"documents": []}) if index else selected
+            candidate = await asyncio.to_thread(
+                ToolManager, profile, KnowledgeBase, plugins=plugins, index=index
+            )
+            candidate.profile = selected
+            await candidate.load_servers()
+            options = candidate.bind(model, context)
+            if change.remember:
+                selected.save(tools_path)
+        except (OSError, LookupError, ValueError, TypeError) as exc:
+            raise HTTPException(
+                422, "工具配置未生效，请检查目录、文档、插件及 MCP 白名单。"
+            ) from exc
+        except Exception as exc:
+            raise HTTPException(422, "工具加载失败，已保留原配置。") from exc
+        finally:
+            applying = False
+        manager, opts, revision = candidate, options, uuid4().hex
+        tool_warning = ""
+        sessions.clear()
+        return await info()
+
+    @app.post("/api/approval")
+    async def approval(decision: Decision):
+        future = pending.get(decision.token)
+        if not future or future.done():
+            raise HTTPException(409, "审批已结束。")
+        future.set_result(decision.allow)
+        return {"accepted": True}
 
     @app.post("/api/control")
     async def control(cmd: Control):
@@ -203,6 +311,8 @@ def create_app(
     async def run(prompt: Prompt, request: Request):
         if not prompt.text.strip():
             raise HTTPException(422, "empty task")
+        if applying:
+            raise HTTPException(409, "工具更新中，请稍后重试。")
         if model is None:
             raise HTTPException(409, "model_not_configured")
         check_revision(request)
@@ -216,7 +326,8 @@ def create_app(
         if key not in sessions:
             if len(sessions) >= 32:
                 del sessions[next(k for k in sessions if k not in active)]
-            sessions[key] = Agent(model, context=context, **opts)
+            gate = ApprovalChannel(pending, manager.destinations)
+            sessions[key] = Agent(model, context=context, approve=gate, **opts)
         sessions.move_to_end(key)
         agent = sessions[key]
         active[key] = None
@@ -225,11 +336,19 @@ def create_app(
             events = []
             yield _sse({"event": "session", "id": key})
             try:
-                async with aclosing(agent.stream(prompt.text)) as frames:
+                stream_frames = agent.stream(prompt.text)
+                if any(t.approval for t in opts["tools"]):
+                    stream_frames = agent.approve.stream(stream_frames)
+                async with aclosing(stream_frames) as frames:
                     async for frame in frames:
                         if frame["event"] == "run.started" and not frame["parent_id"]:
                             active[key] = frame["run_id"]
-                        if frame["event"] not in {"delta", "answer"}:
+                        if frame["event"] not in {
+                            "delta",
+                            "answer",
+                            "approval.requested",
+                            "approval.closed",
+                        }:
                             events.append(frame)
                         yield _sse(frame)
             except asyncio.CancelledError:

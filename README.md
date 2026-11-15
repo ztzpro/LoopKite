@@ -6,7 +6,7 @@
 
 :star: 如果你喜欢这个项目，欢迎在 GitHub 上给它一颗星。
 
-[快速启动](#快速启动) • [上下文与记忆](#上下文与记忆) • [接入模型](#接入模型) • [文档检索](#文档检索) • [评测](#评测) • [架构](docs/architecture.md)
+[快速启动](#快速启动) • [工具管理](#工具管理) • [上下文与记忆](#上下文与记忆) • [接入模型](#接入模型) • [文档检索](#文档检索) • [评测](#评测) • [架构](docs/architecture.md)
 
 </div>
 
@@ -23,11 +23,11 @@ LoopKite 1.0 是一个面向 Python 3.11+ 的智能体运行时。一次任务�
 
 如果使用已打包的 Windows ZIP，请完整解压，在其中的 `LoopKite` 目录双击 `loopkite-web.exe`，无需初始化。下文的开发命令针对源码目录。
 
-Web 服务启动后自动打开 <http://127.0.0.1:8765>（加 `--no-browser` 可关闭自动打开）。没有模型也能进入工作台；首次尝试发送时才会提示配置，草稿保留，不会自动补发。可从右上角「模型设置」连接模型，或选择「离线演示」并应用，再点击「计算 24 × 17」运行。预期输出 `[offline] 408`。用 Ctrl+C 停止服务。
+Web 服务启动后自动打开 <http://127.0.0.1:8765>（加 `--no-browser` 可关闭自动打开）。没有模型也能进入工作台；首次尝试发送时才会提示配置，草稿保留，不会自动补发。可从右上角「模型设置」连接模型，或选择「离线演示」并应用，再输入 `/tool calculate {"left":24,"op":"*","right":17}` 并运行。预期输出 `[offline] 408`。用 Ctrl+C 停止服务。
 
 双击 `loopkite.exe` 或运行 `.\python\python.exe -m loopkite_cli` 可直接进入终端。未配置模型时仍可执行 `/tools` 等本地命令；发送消息或请求模型压缩时会提示如何配置，并保留交互会话。
 
-`--demo` 不连接模型。它只识别 `/tool 工具名 JSON对象`，其余消息会原样回显。工具仍然实际运行，不要把演示模式当作沙箱。下面的例子不需要网络或密钥。
+`--demo` 不连接模型，但启用的 MCP 服务仍可产生网络请求。它只识别 `/tool 工具名 JSON对象`，其余消息会原样回显。工具仍然实际运行，不要把演示模式当作沙箱。下面的例子不需要网络或密钥。
 
 ```powershell
 .\python\python.exe -m loopkite_cli --demo '/tool calculate {"left":24,"op":"*","right":17}'
@@ -37,7 +37,23 @@ Web 服务启动后自动打开 <http://127.0.0.1:8765>（加 `--no-browser` 可
 交互模式可用 `/tools`、`/resume`、`/remember 标签 正文`、`/fork 新分支`、`/switch 分支` 和 `/quit`。后两个分支命令以及记忆需要 `--store`；先完成至少一轮再创建分支。未指定存储时，仅在进程内保留上下文。Web 不使用 CLI 的数据库。
 
 > [!NOTE]
-> 初始化脚本以可编辑方式安装 `packages/` 下的八个包。改动 Python 源码后重启程序即可；修改依赖、包元数据或移动仓库后，请重新运行初始化脚本。医疗插件只有在传入 `--plugin medical` 时才启用。
+> 初始化脚本以可编辑方式安装 `packages/` 下的八个包。改动 Python 源码后重启程序即可；修改依赖、包元数据或移动仓库后，请重新运行初始化脚本。医疗插件需显式选择或传入 `--plugin medical`。
+
+## 工具管理
+
+首次启动默认提供 `calculate`、`delegate`、`delegate_many`。打开工作台右上角「工具管理」，也可以点击右侧工具名称查看说明、审批要求和参数。无需先配置模型。
+
+- **基础与委派**：单独开关计算器、单个或并行委派，调整最大并发数（1–8）。真实模型的委派可能增加用量。
+- **文件权限**：选择专用工作目录，分别授权读取和新建文本。新建需要逐次审批，不覆盖已有文件。
+- **知识库与领域插件**：选择 `examples/public-notes.md`，应用后即可检索并读取引用。可同时在「领域插件」选择 Medical，增加文献检索、引文核对和技能加载。移除来源不会删除原文件。
+- **MCP 服务**：为可信的 Streamable HTTP 服务填写名称与地址，点击「发现工具」，勾选允许的工具再应用。发现只读取元数据；每次调用仍须确认目标和参数。
+
+「应用工具」后立即刷新工具列表、清空工作台内存会话，保留输入草稿。默认将工具配置写到用户目录的 `.loopkite/tools.json`；取消勾选只改变当前服务，不会覆盖已保存配置。CLI 启动时读取同一文件；已打开的 CLI 可输入 `/tools reload` 重载。见[配置规则与权限边界](docs/operations.md#工具配置与权限)。
+
+```powershell
+.\python\python.exe -m loopkite_cli --list-tools
+.\python\python.exe -m loopkite_web --demo --no-saved-tools
+```
 
 ## 一次跑通检索和委派
 
@@ -45,7 +61,14 @@ Web 服务启动后自动打开 <http://127.0.0.1:8765>（加 `--no-browser` 可
 .\python\python.exe -m loopkite_web --demo --workers --plugin medical --document examples/public-notes.md
 ```
 
-先停止已占用默认端口的预览，或给新命令加 `--port 8766`。在工作台选择「检索文档」，运行后应看到 `KT-17` 和 `[public-notes.md#p1:0]`。再新建会话并运行「并行计算」，两个子任务分别得到 24 和 36，右侧显示完成数和执行轨迹。可用「导出记录」下载当前任务的 JSONL 事件，再交给 `loopkite-eval`。
+先停止已占用默认端口的预览，或给新命令加 `--port 8766`。在工作台输入以下第一条指令，运行后应看到 `KT-17` 和 `[public-notes.md#p1:0]`。再新建会话并运行第二条指令，两个子任务分别得到 24 和 36，右侧显示完成数和执行轨迹。
+
+```text
+/tool search_literature {"query":"筛选"}
+/tool delegate_many {"tasks":["/tool calculate {\"left\":2,\"op\":\"*\",\"right\":12}","/tool calculate {\"left\":3,\"op\":\"*\",\"right\":12}"]}
+```
+
+可用「导出记录」下载当前任务的 JSONL 事件，再交给 `loopkite-eval`。
 
 `--workers` 启用一层委派。真实模型运行时，可以在原输入框补充方向，选择「纠偏」或「排队追问」。离线任务通常很快，不需要人工干预。无医疗包时省略 `--plugin medical`，同一份文件仍能通过通用检索工具查询。
 
@@ -114,7 +137,7 @@ $env:LOOPKITE_MODEL = 'your-served-model'
 .\python\python.exe -m loopkite_cli --workers '用计算工具求 19 + 23'
 ```
 
-`--workers` 添加一层可委派的子任务。子任务共享模型、使用独立会话和预算，不继承 MCP 连接或需审批工具。是否委派由模型决定。
+默认允许一层子任务，`--no-workers` 可关闭，`--workers` 可显式启用。子任务共享模型、使用独立会话和预算，不继承 MCP 连接或需审批工具。是否委派由模型决定。
 
 也可以直接嵌入 Python 程序：
 
@@ -142,7 +165,7 @@ asyncio.run(main())
 .\python\python.exe -m loopkite_web --demo --plugin medical --document examples/public-notes.md
 ```
 
-第二行启用独立的 `loopkite-medical`。点击「检索文档」可以定位模拟记录 KT-17。插件还提供 `literature_review` 技能；默认不连接外站。切换到真实模型前，先了解[外部工具和数据边界](docs/architecture.md#外部工具与数据边界)。
+第二行启用独立的 `loopkite-medical`。在工作台输入 `/tool search_literature {"query":"筛选"}` 可以定位模拟记录 KT-17。插件还提供 `literature_review` 技能；默认不连接外站。切换到真实模型前，先了解[外部工具和数据边界](docs/architecture.md#外部工具与数据边界)。
 
 > [!WARNING]
 > 仅用于公开文献调研或合成数据实验，不用于临床诊断和处方。真实模型会收到问题及所用工具返回的片段；本地存储是明文。切勿上传患者资料、密钥或其他敏感内容。Web 仅供单用户回环地址使用，不得直接暴露到公网。

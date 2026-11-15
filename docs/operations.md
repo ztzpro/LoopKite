@@ -11,11 +11,28 @@
 | 入口 | 能力 | 什么时候需要外部服务 |
 |---|---|---|
 | `loopkite` | 单次任务、交互终端、分支、笔记、MCP | 发送消息或请求模型摘要时使用已配置的模型；显式配置 MCP 时连接工具服务 |
-| `loopkite-web` | 本地对话和执行轨迹 | 应用真实模型后发送消息，或点击「测试连接」时 |
+| `loopkite-web` | 本地对话和执行轨迹 | 真实模型请求、测试连接、启用的 MCP 服务发现与调用 |
 | `loopkite-eval` | 汇总现有 JSONL 事件 | 无 |
 | `loopkite-bench` | 按案例运行和回归检查 | 指定 `--live` 时调用模型 |
 
 离线模式不限制你主动安装的插件。插件代码在同一进程执行，务必只加载可信代码。旧版 `--store` 继续作为会话库；不要拿它当 `--index`。首次使用真实数据前应自行备份。索引、会话和评测输出可能包含敏感信息，建议存入已忽略的 `.loopkite/`。
+
+## 工具配置与权限
+
+Web 与 CLI 默认读取用户目录的 `.loopkite/tools.json`，可用 `--tools-config 路径` 指定独立配置。文件含本机路径和 MCP 地址，请勿共享或放入密钥。未选中「保存到本机」时，已有文件保持不变。`--no-saved-tools` 忽略已保存配置。显式传入文档、索引或插件会整体替换本次运行的知识来源和领域选择；显式 MCP 参数替换已保存的服务列表。命令行覆盖默认不写回。
+
+```powershell
+# 独立试验配置，不改变默认配置。写入前会校验工具和文档。
+.\python\python.exe -m loopkite_cli --tools-config .loopkite/demo-tools.json --no-saved-tools --document examples/public-notes.md --worker-concurrency 2 --save-tools
+.\python\python.exe -m loopkite_web --demo --tools-config .loopkite/demo-tools.json
+.\python\python.exe -m loopkite_cli --tools-config .loopkite/demo-tools.json --list-tools
+```
+
+- CLI 的 `/tools` 列出实际工具，`/tools 名称` 显示说明和 JSON 参数，`/tools reload` 重新读取配置并重建代理。重载不保留纯内存对话；使用 `--store` 时从原分支读取记录，切换领域需重启。`--no-calculate` 与 `--no-workers` 分别关闭计算器和委派。
+- `--workspace 目录` 允许读取该目录下的 `.md`、`.txt`、`.csv`；加 `--writable` 才可申请新建文件。工作目录不是系统沙箱；授权读取意味着内容可能发送给模型。不要使用系统目录或放有隐私数据的目录。
+- Web 的文件选择器在**运行服务的电脑**上打开，也可粘贴本地绝对路径。应用时重建内存索引，只保存路径；原文件移动后需重新指定。通过 `--index` 挂载的 SQLite 索引由启动参数管理，网页不改写其来源清单，也不把索引持久化为共享配置。
+- MCP 支持多个服务，每个服务使用独立名称和白名单。仅限 HTTPS 或本机回环 HTTP，不接受带凭据、查询串或片段的地址。启用服务后，启动、重载和应用时会重新发现；停用或移除后不再调用。按需工具先通过 `search_tools` 检索。`--demo` 也会执行实际工具；完全离线测试请配合 `--no-saved-tools`，不要启用外部服务。
+- Web 运行中拒绝切换工具。文件新建和 MCP 调用显示一次性审批框，拒绝、断开或 25 秒未确认不会放行；参数不进入导出的执行轨迹。非交互 CLI 默认拒绝。变更工具只影响当前进程；其他进程请重载或重启。
 
 ## 从文档到证据
 

@@ -54,8 +54,25 @@ def verify_web(exe, cwd, env, *, demo=False):
             check("LoopKite" in request("/"), "missing web console")
             request("/static/console.js")
             request("/static/console.css")
+            request("/static/tools.js")
+            request("/static/tools.css")
             info = json.loads(request("/api/info"))
             check(info["configured"] == demo and info["demo"] == demo, "unexpected model state")
+            check(set(info["tools"]) == {"calculate", "delegate", "delegate_many"}, "default tools")
+            settings = json.loads(request("/api/tools"))["profile"]
+            settings.update(
+                workers=False,
+                plugin="medical",
+                documents=[str(exe.parent / "examples" / "public-notes.md")],
+                rag=True,
+            )
+            updated = json.loads(request("/api/tools", json.dumps({"profile": settings})))
+            check(
+                "search_literature" in updated["tools"]
+                and "read_citation" in updated["tools"]
+                and "delegate" not in updated["tools"],
+                "live tool settings",
+            )
             if not demo:
                 error = request("/api/run", json.dumps({"text": "draft"}), 409)
                 check(json.loads(error)["detail"] == "model_not_configured", "missing reminder")

@@ -95,6 +95,12 @@ my_domain = "my_package:plugin"
 
 工厂 `plugin(*, documents=())` 返回 `Plugin`；若要配合 `--index`，还需接收 `knowledge=` 并向该对象导入文档。命令行用 `--plugin my_domain` 启用。它和普通 Python 代码具有相同权限，不能加载不可信插件。`loopkite_tools.workspace(root, writable=False)` 仅为显式添加的文件能力，不是操作系统沙箱。默认客户端不开启 shell 和写文件工具。
 
+## 共享工具管理
+
+CLI 和 Web 使用 `loopkite_tools.profiles.ToolProfile` 校验本机配置和启动参数，`ToolManager` 按配置装配插件，先过滤禁用项，再组装可委派的只读子集，最后只注册白名单内的 MCP 工具。`Registry` 校验名称和参数，生成实际可用工具目录。Core 不依赖 Web、配置文件或医学模块。
+
+Web 在没有活动任务时校验候选配置，成功后替换工具集合、刷新版本并开始新会话，失败则继续使用原工具。`/api/tools` 返回当前配置，`/api/tools/discover` 只发现服务元数据，`/api/approval` 消费仅在对应请求流中下发的一次性审批标识。对外部调用，批准后重新连接并核对工具名称、描述和参数定义，再调用。MCP 会话不会跨异步任务持有。
+
 ## 外部工具与数据边界
 
 需要 `loopkite-core[mcp]`。使用已配置的可信 Streamable HTTP 服务，并按服务实际公开的名称列出白名单。以下命令中的地址是示例；LoopKite 不安装或启动 ToolUniverse。

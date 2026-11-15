@@ -3,7 +3,7 @@ import asyncio
 import json
 import sqlite3
 import sys
-from contextlib import AsyncExitStack
+from contextlib import nullcontext
 from importlib.metadata import version
 from pathlib import Path
 
@@ -11,11 +11,9 @@ import httpx
 from loopkite_ai import ModelBusy
 from loopkite_ai.config import configured
 from loopkite_core import Agent, ContextPolicy, LimitExceeded, Limits, SessionConflict, Store
-from loopkite_core.plugins import Plugin, compose
-from loopkite_core.tasks import workers
 from loopkite_rag import KnowledgeBase
-from loopkite_tools import arithmetic
-from loopkite_tools.library import check_paths, document_plugins, tool_ranker
+from loopkite_tools.management import ToolManager
+from loopkite_tools.profiles import add_arguments, from_arguments
 
 from .commands import handle
 
@@ -53,8 +51,6 @@ def parser():
         "--retries", type=int, default=0, help="shared retry budget for explicit busy responses"
     )
     p.add_argument("--deadline", type=float, help="total task limit in seconds")
-    p.add_argument("--workers", action="store_true")
-    p.add_argument("--worker-concurrency", type=int, choices=range(1, 9), default=3)
     defaults = ContextPolicy()
     p.add_argument("--context-tokens", type=int, default=defaults.window_tokens)
     p.add_argument("--reserve-tokens", type=int, default=defaults.reserve_tokens)
@@ -70,14 +66,13 @@ def parser():
         default=defaults.result_cache_chars,
         help="enable task-local result paging up to this character capacity",
     )
-    p.add_argument("--plugin", help="trusted installed loopkite.plugins entry point")
-    p.add_argument("--index", type=Path, help="Read or update a local SQLite index in this domain")
-    p.add_argument("--document", action="append", default=[], type=Path)
-    p.add_argument("--mcp-url", help="trusted Streamable HTTP server")
+    add_arguments(p)
     p.add_argument(
-        "--defer-tools", action="store_true", help="Search MCP descriptions before exposing schemas"
+        "--list-tools", action="store_true", help="show active tools and parameters, then exit"
     )
-    p.add_argument("--allow-tool", action="append", default=[])
+    p.add_argument(
+        "--save-tools", action="store_true", help="save the validated tool profile, then exit"
+    )
     return p
 
 
@@ -90,7 +85,7 @@ async def approve(call):
 
 
 async def serve(args):
-    check_paths(args.document, index=args.index, store=args.store, trace=args.trace)
+    profile = from_arguments(args)
     if not args.session.strip():
         raise ValueError("session name cannot be empty")
     context = ContextPolicy(
@@ -100,66 +95,55 @@ async def serve(args):
         result_cache_chars=args.result_cache_chars,
     )
     model = configured(demo=True) if args.demo else InteractiveModel()
+    if args.prompt is not None and (args.list_tools or args.save_tools):
+        raise ValueError("tool management does not accept a task")
     if args.prompt is not None and isinstance(model, InteractiveModel):
         # A positional prompt is already a send. Fail before opening stores or connecting MCP.
         model.resolve()
-    store = Store(args.store, args.plugin or "general") if args.store else None
+    if args.save_tools and args.index:
+        raise ValueError("--index is scoped to this invocation and cannot be saved")
+    manager = ToolManager(profile, KnowledgeBase, index=args.index)
+    await manager.load_servers(tolerate_failure=not (args.mcp_url or args.save_tools))
+    if manager.failures:
+        print("MCP unavailable: " + ", ".join(manager.failures), file=sys.stderr)
+    options = manager.bind(model, context)
+    if args.save_tools:
+        profile.save(args.tools_config)
+        print(f"Saved: {args.tools_config}")
+    if args.list_tools:
+        print(json.dumps(manager.catalog, indent=2, ensure_ascii=False))
+    if args.list_tools or args.save_tools:
+        return
+    store = Store(args.store, profile.plugin or "general") if args.store else None
     branch = args.session
-    async with AsyncExitStack() as stack:
-        trace = stack.enter_context(args.trace.open("a", encoding="utf-8")) if args.trace else None
+    with args.trace.open("a", encoding="utf-8") if args.trace else nullcontext() as trace:
 
         def observe(event):
             if trace:
                 print(json.dumps(event), file=trace, flush=True)
 
-        plugins = [Plugin("builtin", (arithmetic(),))]
-        plugins.extend(
-            document_plugins(
-                KnowledgeBase, documents=args.document, path=args.index, plugin=args.plugin
-            )
-        )
-        if args.workers:
-            options = compose(plugins)
-            plugins.append(
-                workers(
-                    model,
-                    tools=[t for t in options["tools"] if t.delegable and not t.approval],
-                    instructions=options["system"],
-                    concurrency=args.worker_concurrency,
-                    context=context,
-                )
-            )
-        rank_tools = None
-        if args.mcp_url:
-            from loopkite_core.mcp import connect
-
-            server = connect("remote", args.allow_tool, url=args.mcp_url, deferred=args.defer_tools)
-            remote = await stack.enter_async_context(server)
-            plugins.append(remote)
-            if args.defer_tools:
-                rank_tools = tool_ranker(KnowledgeBase(), remote.tools)
-
-        def build():
+        def build(current):
             return Agent(
                 model,
                 store=store,
                 context=context,
                 limits=Limits(retries=args.retries, run_seconds=args.deadline),
-                rank_tools=rank_tools,
                 branch=branch,
                 approve=approve,
                 observe=observe,
-                **compose(plugins),
+                **current,
             )
 
         def output(chunk):
             print(chunk, end="", flush=True)
 
-        agent = build()
+        agent = build(options)
         if args.prompt is not None:
             print(await agent.run(args.prompt))
             return
-        print("LoopKite · /tools  /resume  /compact [N]  /summary  /fork NAME  /switch NAME  /quit")
+        print(
+            "LoopKite · /tools [NAME|reload]  /resume  /compact [N]  /summary  /fork NAME  /switch NAME  /quit"
+        )
         print(
             "Notes · /remember [--local] [--pin] [--ttl SECONDS] LABEL TEXT  /memory [QUERY]  /forget [--local] LABEL"
         )
@@ -173,7 +157,31 @@ async def serve(args):
             if not text:
                 continue
             if text == "/tools":
-                print(*agent.registry.entries, sep="\n")
+                print(*(t["name"] for t in manager.catalog), sep="\n")
+                continue
+            if text == "/tools reload":
+                if agent.can_resume:
+                    print("Use /resume before reloading tools.")
+                    continue
+                try:
+                    updated = from_arguments(args)
+                    if store and updated.plugin != profile.plugin:
+                        print("Restart to switch the domain of a stored session.")
+                        continue
+                    candidate = ToolManager(updated, KnowledgeBase, index=args.index)
+                    await candidate.load_servers()
+                    selected = candidate.bind(model, context)
+                    new_agent = build(selected)
+                except Exception as exc:  # noqa: BLE001 - isolate optional plugin failures
+                    print(f"Cannot reload tools: {type(exc).__name__}. Previous tools unchanged.")
+                    continue
+                manager, options, agent, profile = candidate, selected, new_agent, updated
+                print("Tools reloaded. In-memory conversation reset.")
+                continue
+            if text.startswith("/tools "):
+                name = text[7:].strip()
+                item = next((t for t in manager.catalog if t["name"] == name), None)
+                print(json.dumps(item, indent=2, ensure_ascii=False) if item else "Unknown tool.")
                 continue
             parts = text.split(maxsplit=1)
             verb, arg = parts[0], parts[1] if len(parts) == 2 else ""
@@ -188,7 +196,7 @@ async def serve(args):
                         print("Run a task first and choose an unused branch name.")
                         continue
                 branch = arg
-                agent = build()
+                agent = build(options)
                 continue
             model_summary = verb == "/compact" and arg.partition(" ")[0] == "--model"
             if not model_summary and await handle(agent, verb, arg):
@@ -228,10 +236,6 @@ async def serve(args):
 def main():
     p = parser()
     args = p.parse_args()
-    if args.defer_tools and not args.mcp_url:
-        p.error("--defer-tools requires --mcp-url and an allowlist")
-    if bool(args.mcp_url) != bool(args.allow_tool):
-        p.error("provide both --mcp-url and --allow-tool")
     try:
         asyncio.run(serve(args))
     except (
@@ -249,7 +253,7 @@ def main():
     except ModuleNotFoundError as exc:
         if exc.name != "mcp":
             raise
-        p.error("MCP is optional; sync with --all-extras to enable the client")
+        p.error("MCP requires the loopkite-core[mcp] extra")
     except ExceptionGroup as exc:
         p.error(f"MCP or task group failed ({type(exc.exceptions[0]).__name__})")
     except KeyboardInterrupt:

@@ -86,26 +86,13 @@ function clearMetrics() {
   $("jobs").textContent = "—";
   for (const id of ["elapsed", "requests", "calls", "usage", "window", "compact"]) $(id).textContent = "—";
 }
-function example(label, prompt) {
-  node("samples", "button", label).onclick = () => {$("prompt").value = prompt; $("prompt").focus();};
-}
 function applyInfo(info) {
   profile = info;
   offline = info.demo;
   $("settings").hidden = !info.editable;
   $("mode").textContent = info.demo ? "离线演示" : info.configured ? info.name || "模型已配置" : "";
   $("missing").hidden = true;
-  $("tools").replaceChildren();
-  $("samples").replaceChildren();
-  $("hint").textContent = info.demo ? "当前不调用模型。试试工具示例，普通消息会原样回显。" : "使用右侧工具处理任务。请勿输入患者资料或其他敏感信息。";
-  for (const name of info.tools) node("tools", "li", name);
-  example("计算 24 × 17", info.demo ? '/tool calculate {"left":24,"op":"*","right":17}' : "请使用工具计算 24 × 17");
-  const search = info.tools.find(t => t.startsWith("search_"));
-  if (search) example("检索文档", info.demo ? `/tool ${search} {"query":"筛选"}` : "文档中提到了哪些筛选步骤？请引用来源。");
-  if (info.tools.includes("delegate_many")) {
-    const tasks = [2, 3].map(n => '/tool calculate ' + JSON.stringify({op:"*",left:n,right:12}));
-    example("并行计算", info.demo ? "/tool delegate_many " + JSON.stringify({tasks}) : "请分派两个子任务，分别计算 2×12 和 3×12，再汇总。");
-  }
+  renderTools(info);
   $("run").disabled = false;
 }
 async function initialize() {
@@ -132,6 +119,7 @@ $("prompt").onkeydown = e => {
   }
 };
 function consume(item, output) {
+  if (item.event.startsWith("approval.")) return approvalEvent(item);
   if (item.event === "session") session = item.id;
   // Only core telemetry carries a sequence number; never persist answer or delta frames.
   if (Number.isInteger(item.seq) && item.run_id) trace.push(JSON.stringify(item));
@@ -270,6 +258,7 @@ $("composer").onsubmit = async e => {
     return;
   }
   controller = new AbortController();
+  $("manage-tools").disabled = $("tools-link").disabled = true;
   $("reset").disabled = $("settings").disabled = true;
   $("run").textContent = "停止";
   $("notice").textContent = "";
@@ -283,7 +272,7 @@ $("composer").onsubmit = async e => {
         await initialize();
         resetSession();
         $("missing").hidden = profile.configured;
-        if (profile.configured) $("notice").textContent = "模型设置已更改，请确认后重新发送。";
+        if (profile.configured) $("notice").textContent = "模型或工具设置已更改，请确认后重新发送。";
         return;
       }
     }
@@ -321,8 +310,10 @@ $("composer").onsubmit = async e => {
     $("steer").disabled = $("follow").disabled = false;
     controller = null;
     $("run").textContent = "运行 ↗";
+    $("approval").close();
+    $("manage-tools").disabled = $("tools-link").disabled = false;
     $("reset").disabled = $("settings").disabled = false;
     $("prompt").focus();
   }
 };
-initialize().catch(() => {$("mode").textContent = "服务不可用";});
+window.addEventListener("DOMContentLoaded", () => initialize().catch(() => {$("mode").textContent = "服务不可用";}));

@@ -4,6 +4,7 @@
   <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
   <title>LoopKite · 运行台</title>
   <link rel="stylesheet" href="/static/console.css"><script src="/static/console.js" defer></script>
+  <link rel="stylesheet" href="/static/tools.css"><script src="/static/tools.js" defer></script>
 </head>
 <body>
 <header>
@@ -12,6 +13,11 @@
     <path d="M17 16Q19 31 9 28T5 24Q12 21 9 35" stroke="#214eae" stroke-width="1.8" fill="none"/>
   </svg>
   <strong>LoopKite</strong><span class="divider">工作台</span><span id="mode" role="status">连接中</span>
+  <button id="manage-tools" class="manage" aria-haspopup="dialog" disabled>
+    <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+      <rect x="2" y="2" width="6" height="6" rx="1"/><rect x="12" y="2" width="6" height="6" rx="1"/><rect x="2" y="12" width="6" height="6" rx="1"/><path d="M12 15h6m-3-3v6"/>
+    </svg>工具管理
+  </button>
   <button id="settings" aria-haspopup="dialog" hidden>
     <svg viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
       <path d="M2 6h4m4 0h8M2 14h8m4 0h4"/><circle cx="8" cy="6" r="2"/><circle cx="12" cy="14" r="2"/>
@@ -28,7 +34,7 @@
           <path d="M157 21L251 7 218 65 210 34Z" fill="#214eae"/><path d="M157 21L251 7 210 34Z" fill="#81baf9"/>
           <path d="M210 34L251 7 215 42Z" fill="#143777"/>
         </svg>
-        <h1>从一个任务开始</h1><p id="hint"></p><div id="samples"></div>
+        <h1>从一个任务开始</h1>
       </div>
     </div>
     <form id="composer">
@@ -56,7 +62,8 @@
       <dt>压缩请求数</dt><dd id="compact">—</dd><dt>子任务完成</dt><dd id="jobs">—</dd></dl>
     <div class="trace-title"><h3>执行轨迹</h3><button id="export" type="button" disabled>导出记录</button></div>
     <ol id="events"></ol>
-    <h3>可用工具</h3><ul id="tools"></ul>
+    <div class="trace-title"><h3>可用工具 <span id="tool-count"></span></h3><button id="tools-link" type="button">管理</button></div>
+    <p id="tool-warning" role="status"></p><ul id="tools"></ul>
   </aside>
 </main>
 <dialog id="model-dialog" aria-labelledby="settings-title">
@@ -83,7 +90,7 @@
         <label class="remember"><input type="checkbox" id="remember">在本机记住服务地址和模型名称，不保存密钥</label>
         <p>测试连接会向上述地址发送一条固定的短消息，可能产生费用。</p>
       </fieldset>
-      <p id="demo-help" hidden>无需密钥，不连接模型。可试用工具示例，普通消息将原样回显。</p>
+      <p id="demo-help" hidden>无需密钥，不连接模型。可用 /tool 调用工具，普通消息将原样回显。</p>
       <p id="switch-warning" hidden>应用设置会开始新会话，保留未发送的输入。</p>
     </fieldset>
     <p id="settings-status" role="status"></p>
@@ -93,5 +100,73 @@
       <button id="apply-model" class="primary">应用设置</button>
     </footer>
   </form>
+</dialog>
+<dialog id="tool-dialog" aria-labelledby="tool-title">
+  <div class="dialog-title"><h2 id="tool-title">工具管理</h2><button id="tools-close" aria-label="关闭工具管理">×</button></div>
+  <div id="tool-layout">
+    <div id="tool-nav" aria-label="工具类别">
+      <button data-page="basic">基础与委派</button><button data-page="files">文件权限</button>
+      <button data-page="docs">知识库</button><button data-page="domain">领域插件</button>
+      <button data-page="mcp">MCP 服务</button><button data-page="catalog">工具参数</button>
+    </div>
+    <div id="tool-body">
+      <div id="page-basic" hidden>
+        <h2>基础工具</h2>
+        <label class="switch"><input type="checkbox" id="calc"><span>计算器 <code>calculate</code></span></label>
+        <p>执行加、减、乘、除运算。</p>
+        <h3>多智能体</h3>
+        <label class="switch"><input type="checkbox" id="workers"><span>允许委派子任务</span></label>
+        <p>子任务仅使用可委派的只读工具。真实模型可能产生额外用量。</p>
+        <fieldset id="worker-options">
+          <label class="check"><input type="checkbox" data-tool="delegate">单个子任务 <code>delegate</code></label>
+          <label class="check"><input type="checkbox" data-tool="delegate_many">并行子任务 <code>delegate_many</code></label>
+          <label class="stepper">最大并发数 <input id="concurrency" type="number" min="1" max="8" required> <small>1 – 8</small></label>
+        </fieldset>
+      </div>
+      <div id="page-files" hidden>
+        <h2>文件权限</h2><p>仅授权专用目录中的 UTF-8 文本、Markdown 和 CSV 文件。请勿选择含密钥或隐私数据的目录。</p>
+        <label class="caption" for="root-dir">工作目录</label>
+        <div class="inline"><input id="root-dir" placeholder="粘贴本机绝对路径" spellcheck="false"><button id="pick-dir">选择目录</button></div>
+        <label class="switch"><input type="checkbox" id="read-file"><span>读取文件 <code>read_text</code></span></label>
+        <p>文件内容可能发送给当前模型。</p>
+        <label class="switch"><input type="checkbox" id="create-file"><span>创建文件 <code>create_text</code></span></label>
+        <p>每次写入都要手动批准。不能覆盖、删除或改名已有文件。</p>
+      </div>
+      <div id="page-docs" hidden>
+        <h2>本地知识库</h2>
+        <label class="switch"><input type="checkbox" id="rag"><span>开启通用文档检索</span></label>
+        <fieldset id="rag-options">
+          <label class="check"><input type="checkbox" data-tool="search_documents">检索文档 <code>search_documents</code></label>
+          <label class="check"><input type="checkbox" data-tool="read_citation">读取引用 <code>read_citation</code></label>
+        </fieldset>
+        <h3>文档来源</h3><p id="source-hint">支持 PDF、Markdown 和 TXT。应用时重新索引；移除来源不会删除原文件。检索片段可能发送给模型。</p>
+        <div id="source-controls"><div class="inline"><input id="doc-path" aria-label="文档路径" placeholder="粘贴文档绝对路径" spellcheck="false"><button id="add-path">添加</button></div><button id="pick-docs">＋ 选择本地文档</button></div>
+        <ul id="doc-list"></ul>
+      </div>
+      <div id="page-domain" hidden>
+        <h2>领域插件</h2><p>仅加载本机安装且可信的插件。插件将读取知识库中选定的资料，与通用检索可同时使用。</p>
+        <label class="caption" for="plugin">当前插件</label><select id="plugin"></select>
+        <div id="medical-options">
+          <p>仅用于公开文献调研，不用于个体诊断或处方。</p>
+          <label class="check"><input type="checkbox" data-tool="search_literature">文献检索 <code>search_literature</code></label>
+          <label class="check"><input type="checkbox" data-tool="verify_quote">核对引文 <code>verify_quote</code></label>
+          <label class="check"><input type="checkbox" data-tool="load_skill">加载技能 <code>load_skill</code></label>
+        </div>
+      </div>
+      <div id="page-mcp" hidden>
+        <h2>MCP 服务</h2><p>连接可信的 Streamable HTTP 服务。仅启用选中的工具，实际调用前逐次审批。远程地址须使用 HTTPS，不要在地址中填写密钥。</p>
+        <div id="servers"></div><button id="add-server">＋ 添加服务</button>
+      </div>
+      <div id="page-catalog" hidden><h2>工具参数</h2><p>当前已应用的工具。展开查看说明及 JSON 参数定义。</p><div id="catalog"></div></div>
+    </div>
+  </div>
+  <p id="tool-status" role="status"></p>
+  <footer><label class="check"><input id="save-tools" type="checkbox" checked>保存到本机，供 CLI 和 Web 共用</label>
+    <button id="tools-cancel">取消</button><button id="tools-apply" class="primary">应用工具</button></footer>
+</dialog>
+<dialog id="approval" aria-labelledby="approval-title">
+  <h2 id="approval-title">允许这次工具调用？</h2><p id="approval-tool"></p><pre id="approval-args"></pre>
+  <p>仅批准本次请求。25 秒内未确认将自动拒绝。</p>
+  <footer><button id="reject">拒绝</button><button id="approve" class="primary">允许一次</button></footer>
 </dialog>
 </body></html>

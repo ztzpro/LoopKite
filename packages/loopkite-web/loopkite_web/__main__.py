@@ -6,8 +6,7 @@ from pathlib import Path
 
 import uvicorn
 from loopkite_core import ContextPolicy
-from loopkite_rag import KnowledgeBase
-from loopkite_tools.library import document_plugins
+from loopkite_tools.profiles import ToolProfile, add_arguments, from_arguments
 
 from .app import create_app
 
@@ -32,33 +31,46 @@ def main():
     parser.add_argument("--demo", action="store_true")
     parser.add_argument("--no-browser", action="store_true", help="do not open a browser tab")
     parser.add_argument("--port", default=8765, type=int)
-    parser.add_argument("--plugin")
-    parser.add_argument("--workers", action="store_true")
-    parser.add_argument("--worker-concurrency", type=int, choices=range(1, 9), default=3)
+    add_arguments(parser)
     defaults = ContextPolicy()
     parser.add_argument("--context-tokens", type=int, default=defaults.window_tokens)
     parser.add_argument("--reserve-tokens", type=int, default=defaults.reserve_tokens)
-    parser.add_argument("--index", type=Path)
-    parser.add_argument("--document", action="append", default=[], type=Path)
     args = parser.parse_args()
     try:
         context = ContextPolicy(
             window_tokens=args.context_tokens, reserve_tokens=args.reserve_tokens
         )
-        plugins = document_plugins(
-            KnowledgeBase, documents=args.document, path=args.index, plugin=args.plugin
-        )
-    except sqlite3.Error as exc:
-        parser.error(f"cannot access index ({type(exc).__name__})")
-    except (ValueError, LookupError, OSError) as exc:
+    except ValueError as exc:
         parser.error(str(exc))
-    app = create_app(
-        settings_path=Path.home() / ".loopkite" / "web-model.json",
-        plugins=plugins,
-        demo=args.demo,
-        context=context,
-        worker_count=args.worker_concurrency if args.workers else 0,
-    )
+    try:
+        app = create_app(
+            settings_path=Path.home() / ".loopkite" / "web-model.json",
+            demo=args.demo,
+            context=context,
+            tool_profile=from_arguments(args),
+            tools_path=args.tools_config,
+            index=args.index,
+        )
+    except (ValueError, LookupError, OSError, sqlite3.Error) as exc:
+        if (
+            args.no_saved_tools
+            or not args.tools_config
+            or not args.tools_config.is_file()
+            or args.index
+            or args.document
+            or args.plugin
+            or args.workspace
+            or args.mcp_url
+        ):
+            parser.error(str(exc))
+        app = create_app(
+            settings_path=Path.home() / ".loopkite" / "web-model.json",
+            demo=args.demo,
+            context=context,
+            tool_profile=ToolProfile(),
+            tools_path=args.tools_config,
+            tool_warning="已保存的工具配置不可用，暂用默认工具。请重新设置。",
+        )
     config = uvicorn.Config(app, host="127.0.0.1", port=args.port, access_log=False)
     server = uvicorn.Server if args.no_browser else ConsoleServer
     server(config).run()

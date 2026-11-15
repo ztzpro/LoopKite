@@ -36,7 +36,11 @@ def workspace(root, *, writable=False):
         raise NotADirectoryError(root)
 
     def resolve(name):
-        if not name or any(part.startswith(".") or ":" in part for part in Path(name).parts):
+        if (
+            not name
+            or Path(name).anchor
+            or any(part.startswith(".") or ":" in part for part in Path(name).parts)
+        ):
             raise PermissionError
         path = (root / name).resolve()
         if not path.is_relative_to(root) or path.suffix.lower() not in {".md", ".txt", ".csv"}:
