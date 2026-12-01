@@ -30,7 +30,10 @@ try {
     New-Item -ItemType Directory -Path "$bundle\examples" | Out-Null
     Copy-Item -LiteralPath 'examples\public-notes.md' -Destination "$bundle\examples"
     Copy-Item -LiteralPath "$work\python\LICENSE.txt" -Destination "$bundle\LICENSE-Python.txt"
-    $zip = Join-Path $out "LoopKite-v$version-windows-x64.zip"
+    Set-Content -LiteralPath "$bundle\version.txt" -Value $version -Encoding ascii -NoNewline
+    Set-Content -LiteralPath "$bundle\runtime.lock" -Value 'LoopKite' -Encoding ascii -NoNewline
+    Set-Content -LiteralPath "$bundle\portable.flag" -Value 'portable' -Encoding ascii -NoNewline
+    $zip = Join-Path $out "LoopKite-v$version-Portable-x64.zip"
     [IO.Compression.ZipFile]::CreateFromDirectory($bundle, $zip, 'Optimal', $true)
     & $python -I -X utf8 scripts\verify_windows.py $zip $version
 

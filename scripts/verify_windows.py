@@ -92,6 +92,10 @@ def verify(bundle, version, cwd):
     }
     env["PATH"] = str(Path(env["SystemRoot"]) / "System32")
     env["USERPROFILE"] = str(cwd)  # Never load the operator's saved model.
+    check((bundle / "portable.flag").is_file(), "portable marker missing")
+    check((bundle / "runtime.lock").read_bytes() == b"LoopKite", "runtime marker missing")
+    check((bundle / "version.txt").read_text("ascii") == version, "payload version mismatch")
+    check(not (bundle / "Data").exists(), "portable archive contains user data")
     cli, web = bundle / "loopkite.exe", bundle / "loopkite-web.exe"
 
     def run(*args):
@@ -126,6 +130,9 @@ def verify(bundle, version, cwd):
     check(repl.stderr.count("LOOPKITE_MODEL") == 1, "unexpected CLI reminder")
     verify_web(web, cwd, env)
     verify_web(web, cwd, env, demo=True)
+    run(cli, "--save-tools", "--no-workers")
+    check((bundle / "Data" / "tools.json").is_file(), "portable storage was not selected")
+    check(not (cwd / ".loopkite").exists(), "portable mode wrote into the user profile")
 
 
 if __name__ == "__main__":

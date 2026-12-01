@@ -2,10 +2,10 @@ import argparse
 import sqlite3
 import webbrowser
 from importlib.metadata import version
-from pathlib import Path
 
 import uvicorn
 from loopkite_core import ContextPolicy
+from loopkite_tools.paths import data_directory
 from loopkite_tools.profiles import ToolProfile, add_arguments, from_arguments
 
 from .app import create_app
@@ -44,7 +44,7 @@ def main():
         parser.error(str(exc))
     try:
         app = create_app(
-            settings_path=Path.home() / ".loopkite" / "web-model.json",
+            settings_path=data_directory() / "web-model.json",
             demo=args.demo,
             context=context,
             tool_profile=from_arguments(args),
@@ -64,7 +64,7 @@ def main():
         ):
             parser.error(str(exc))
         app = create_app(
-            settings_path=Path.home() / ".loopkite" / "web-model.json",
+            settings_path=data_directory() / "web-model.json",
             demo=args.demo,
             context=context,
             tool_profile=ToolProfile(),

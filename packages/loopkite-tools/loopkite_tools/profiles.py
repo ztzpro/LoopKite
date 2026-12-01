@@ -10,6 +10,7 @@ from loopkite_core.mcp import validate_url
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from .library import check_paths
+from .paths import data_directory
 
 
 class Server(BaseModel):
@@ -83,7 +84,7 @@ def installed_plugins():
 
 def add_arguments(parser):
     try:
-        default_path = Path.home() / ".loopkite" / "tools.json"
+        default_path = data_directory() / "tools.json"
     except RuntimeError:  # Environments without a user profile can still run local commands.
         default_path = None
     parser.add_argument("--tools-config", type=Path, default=default_path)
