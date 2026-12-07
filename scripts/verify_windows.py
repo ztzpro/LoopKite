@@ -21,7 +21,7 @@ def check(condition, message):
 
 def verify_web(exe, cwd, env, *, demo=False):
     # Let Windows assign a free port; don't guess a port or connect to an existing service.
-    command = [exe, "--no-browser", "--port", "0"]
+    command = [exe, "--no-browser", "--no-update-check", "--port", "0"]
     if demo:
         command.append("--demo")
     log = cwd / "uvicorn.log"
@@ -56,6 +56,8 @@ def verify_web(exe, cwd, env, *, demo=False):
             request("/static/console.css")
             request("/static/tools.js")
             request("/static/tools.css")
+            request("/static/updates.js")
+            check(json.loads(request("/api/update"))["can_install"], "updater unavailable")
             info = json.loads(request("/api/info"))
             check(info["configured"] == demo and info["demo"] == demo, "unexpected model state")
             check(set(info["tools"]) == {"calculate", "delegate", "delegate_many"}, "default tools")
@@ -101,6 +103,7 @@ def verify(bundle, version, cwd):
     def run(*args):
         return subprocess.check_output(args, cwd=cwd, env=env, timeout=30, encoding="utf-8").strip()
 
+    check(json.loads(run(cli, "update", "status"))["current"] == version, "update version")
     for exe in (cli, web):
         check(run(exe, "--version").split()[-1] == version, f"wrong version: {exe}")
     check(run(cli, "--demo", CALCULATE) == "[offline] 408", "CLI calculation failed")
@@ -117,7 +120,7 @@ def verify(bundle, version, cwd):
     )
     check("KT-17" in hit and "public-notes.md#p1:0" in hit, "document retrieval failed")
     repl = subprocess.run(
-        [cli],
+        [cli, "--no-update-check"],
         input="/tools\nhello\n/tools\n/quit\n",
         capture_output=True,
         encoding="utf-8",

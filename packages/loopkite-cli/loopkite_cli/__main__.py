@@ -13,7 +13,9 @@ from loopkite_ai.config import configured
 from loopkite_core import Agent, ContextPolicy, LimitExceeded, Limits, SessionConflict, Store
 from loopkite_rag import KnowledgeBase
 from loopkite_tools.management import ToolManager
+from loopkite_tools.paths import app_directory, data_directory
 from loopkite_tools.profiles import add_arguments, from_arguments
+from loopkite_update import UpdateError, Updates, report_ready
 
 from .commands import handle
 
@@ -43,6 +45,7 @@ def parser():
     p = argparse.ArgumentParser(description="LoopKite · use a model endpoint or --demo")
     p.add_argument("--version", action="version", version="%(prog)s " + version("loopkite-cli"))
     p.add_argument("prompt", nargs="?", help="omit to start a REPL")
+    p.add_argument("--no-update-check", action="store_true")
     p.add_argument("--demo", action="store_true", help="echo text or execute /tool NAME JSON")
     p.add_argument("--store", type=Path, help="opt in to plaintext session storage")
     p.add_argument("--session", default="main")
@@ -138,6 +141,7 @@ async def serve(args):
             print(chunk, end="", flush=True)
 
         agent = build(options)
+        report_ready(app_directory(), version("loopkite-cli"))
         if args.prompt is not None:
             print(await agent.run(args.prompt))
             return
@@ -147,6 +151,11 @@ async def serve(args):
         print(
             "Notes · /remember [--local] [--pin] [--ttl SECONDS] LABEL TEXT  /memory [QUERY]  /forget [--local] LABEL"
         )
+        updates = None
+        if app_directory():
+            updates = Updates(version("loopkite-cli"), data_directory(), app_directory())
+            if not args.demo and not args.no_update_check:
+                updates.background = asyncio.create_task(updates.startup())
         while True:
             try:
                 text = (await asyncio.to_thread(input, f"{branch} › ")).strip()
@@ -155,6 +164,21 @@ async def serve(args):
             if text == "/quit":
                 return
             if not text:
+                continue
+            if text == "/update":
+                if not updates:
+                    print("源码模式请使用 loopkite update check。")
+                    continue
+                try:
+                    await updates.check()
+                    if updates.available:
+                        print(
+                            f"发现新版本 {updates.release.version}。请退出后运行 loopkite update install。"
+                        )
+                    else:
+                        print("当前已是最新版本。")
+                except UpdateError as exc:
+                    print(exc, file=sys.stderr)
                 continue
             if text == "/tools":
                 print(*(t["name"] for t in manager.catalog), sep="\n")
@@ -233,7 +257,37 @@ async def serve(args):
                     print("Use /resume to answer from completed results, without tools.")
 
 
+async def update_command():
+    p = argparse.ArgumentParser(prog="loopkite update")
+    p.add_argument("action", choices=["status", "check", "install", "auto-on", "auto-off"])
+    p.add_argument("--yes", action="store_true", help="confirm installing the checked release")
+    args = p.parse_args(sys.argv[2:])
+    updates = Updates(version("loopkite-cli"), data_directory(), app_directory())
+    try:
+        if args.action.startswith("auto-"):
+            updates.set_auto(args.action == "auto-on")
+        if args.action in {"check", "install"}:
+            await updates.check()
+        print(json.dumps(updates.status(), ensure_ascii=False, indent=2))
+        if args.action == "install" and updates.available:
+            if not updates.root:
+                p.error("源码模式请通过源码更新。")
+            target = updates.release.version
+            if not args.yes and (
+                not sys.stdin.isatty() or input(f"安装 {target} 并重启？[y/N] ").lower() != "y"
+            ):
+                return
+            await updates.install(
+                target, progress=lambda n: print(f"\r下载更新包 {n}%", end="", flush=True)
+            )
+    except (UpdateError, OSError) as exc:
+        p.error(str(exc))
+
+
 def main():
+    if sys.argv[1:2] == ["update"] and len(sys.argv) > 2:
+        asyncio.run(update_command())
+        return
     p = parser()
     args = p.parse_args()
     try:

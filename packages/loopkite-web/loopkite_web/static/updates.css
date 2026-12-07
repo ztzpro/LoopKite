@@ -1,0 +1,18 @@
+#updates {display:inline-flex;align-items:center;color:var(--ink);padding:9px;position:relative}
+#updates[hidden] {display:none}
+#updates.available:after {content:"";position:absolute;top:-4px;right:-4px;background:#2260d3;border:2px solid white;width:8px;height:8px;border-radius:50%}
+#update-dialog {color:inherit;width:min(440px,94vw);padding:24px;border:none;border-radius:16px;box-shadow:0 20px 80px #10294840}
+#update-dialog::backdrop {background:#11254859}
+#close-update {border:none;padding:4px 8px;color:var(--sub);font:24px/1 sans-serif}
+.version-line {display:flex;gap:10px;align-items:center;border-top:1px solid var(--line);padding-top:16px}
+.version-line>span {padding:2px 8px;background:#edf4ff;border-radius:6px;font-size:12px;color:var(--ink)}
+#update-dialog p {font-size:13px;margin-top:6px;color:var(--sub);overflow-wrap:anywhere}
+#update-dialog label {display:flex;gap:8px;align-items:center;margin-top:18px;font-size:14px}
+#update-dialog input {accent-color:var(--ink);margin:0}
+#update-dialog footer {display:flex;justify-content:flex-end;gap:10px;margin-top:20px}
+#update-dialog #update-message {color:var(--ink)}
+#update-dialog #update-message.error,#update-dialog #update-warning {color:#95352d}
+#update-progress {width:100%;accent-color:var(--ink)}
+#release-notes {white-space:pre-wrap;max-height:26vh;overflow:auto}
+@media(max-width:480px){#mode{font-size:0}#updates{padding:7px}header{gap:5px}}
+@media(max-width:350px){header>svg{display:none}header strong{font-size:16px}}

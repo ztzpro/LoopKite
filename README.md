@@ -37,7 +37,23 @@ Web 服务启动后自动打开 <http://127.0.0.1:8765>（加 `--no-browser` 可
 交互模式可用 `/tools`、`/resume`、`/remember 标签 正文`、`/fork 新分支`、`/switch 分支` 和 `/quit`。后两个分支命令以及记忆需要 `--store`；先完成至少一轮再创建分支。未指定存储时，仅在进程内保留上下文。Web 不使用 CLI 的数据库。
 
 > [!NOTE]
-> 初始化脚本以可编辑方式安装 `packages/` 下的八个包。改动 Python 源码后重启程序即可；修改依赖、包元数据或移动仓库后，请重新运行初始化脚本。医疗插件需显式选择或传入 `--plugin medical`。
+> 初始化脚本以可编辑方式安装 `packages/` 下的九个包。改动 Python 源码后重启程序即可；修改依赖、包元数据或移动仓库后，请重新运行初始化脚本。医疗插件需显式选择或传入 `--plugin medical`。
+
+## Windows 安装与更新
+
+首次安装使用 `LoopKite-vX.Y.Z-Setup-x64.exe`，默认安装到当前用户的 `%LOCALAPPDATA%\Programs\LoopKite`。便携版请完整解压 `LoopKite-vX.Y.Z-Portable-x64.zip`，保留 `portable.flag`。便携版的数据目录为程序旁的 `Data\`，安装版及源码运行时沿用 `%USERPROFILE%\.loopkite\`。明确指定的会话、索引、工具配置路径不变。请勿在 `_internal` 中保存自己的文件。
+
+Web 右上角的「版本与更新」可以手动检查、查看说明或关闭启动检查。CLI 支持以下命令，交互中输入 `/update` 只检查，不安装：
+
+```powershell
+.\loopkite.exe update status
+.\loopkite.exe update check
+.\loopkite.exe update auto-off
+.\loopkite.exe update auto-on
+.\loopkite.exe update install
+```
+
+正式版的交互终端和 Web 在启动时异步检查，缓存六小时。`--demo` 和 `--no-update-check` 跳过启动检查，手动检查仍然联网。更新前保存工作并关闭同一目录下的其他实例。源码运行时不能原地安装。只在明确确认后下载更新器和新版本；新进程重启后需重新输入未保存的密钥。详见[更新机制](docs/operations.md#发布版更新)。
 
 ## 工具管理
 
@@ -48,7 +64,7 @@ Web 服务启动后自动打开 <http://127.0.0.1:8765>（加 `--no-browser` 可
 - **知识库与领域插件**：选择 `examples/public-notes.md`，应用后即可检索并读取引用。可同时在「领域插件」选择 Medical，增加文献检索、引文核对和技能加载。移除来源不会删除原文件。
 - **MCP 服务**：为可信的 Streamable HTTP 服务填写名称与地址，点击「发现工具」，勾选允许的工具再应用。发现只读取元数据；每次调用仍须确认目标和参数。
 
-「应用工具」后立即刷新工具列表、清空工作台内存会话，保留输入草稿。默认将工具配置写到用户目录的 `.loopkite/tools.json`；取消勾选只改变当前服务，不会覆盖已保存配置。CLI 启动时读取同一文件；已打开的 CLI 可输入 `/tools reload` 重载。见[配置规则与权限边界](docs/operations.md#工具配置与权限)。
+「应用工具」后立即刷新工具列表、清空工作台内存会话，保留输入草稿。安装版默认写到用户目录的 `.loopkite/tools.json`，便携版写到程序目录的 `Data/tools.json`；取消勾选只改变当前服务，不会覆盖已保存配置。CLI 启动时读取同一文件；已打开的 CLI 可输入 `/tools reload` 重载。见[配置规则与权限边界](docs/operations.md#工具配置与权限)。
 
 ```powershell
 .\python\python.exe -m loopkite_cli --list-tools
@@ -126,7 +142,7 @@ LoopKite 在每次模型请求前重新计算输入预算。历史、会话摘�
 
 ## 接入模型
 
-Web 可在「模型设置」中填写服务地址、模型名称和可选的 API Key。测试连接只发送固定短消息，不会发送草稿或调用工具。更换模型后使用新会话。勾选记住设置后，仅在用户目录的 `.loopkite/web-model.json` 记录地址、名称及是否需要密钥；密钥仅保存在服务进程内，重启后需重新输入。用 `--demo` 启动的 Web 固定为离线演示。
+Web 可在「模型设置」中填写服务地址、模型名称和可选的 API Key。测试连接只发送固定短消息，不会发送草稿或调用工具。更换模型后使用新会话。勾选记住设置后，仅在数据目录的 `web-model.json` 记录地址、名称及是否需要密钥；密钥仅保存在服务进程内，重启后需重新输入。用 `--demo` 启动的 Web 固定为离线演示。
 
 CLI 从环境变量读取模型。Web 启动时也优先读取环境变量，不会把网页中输入的密钥共享给 CLI。使用真实模型时需要支持 Chat Completions、工具调用的服务；交互和 Web 还要求支持流式输出与用量选项。下面假设你已经在本机启动模型服务。替换模型名和端口，不会自动下载模型。
 

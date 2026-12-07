@@ -25,7 +25,7 @@ def inspect_wheels(directory):
     for file in sorted((ROOT / "packages").glob("loopkite-*/pyproject.toml")):
         package = tomllib.loads(file.read_text(encoding="utf-8"))["project"]
         packages[package["name"]] = package
-    check(len(packages) == 8, "expected eight workspace distributions")
+    check(len(packages) == 9, "expected nine workspace distributions")
     digests = {}
     for name, package in packages.items():
         module = name.replace("-", "_")
@@ -53,7 +53,15 @@ def inspect_wheels(directory):
             if name == "loopkite-web":
                 resources.update(
                     f"{module}/static/{item}"
-                    for item in ("index.html", "console.js", "console.css", "tools.js", "tools.css")
+                    for item in (
+                        "index.html",
+                        "console.js",
+                        "console.css",
+                        "tools.js",
+                        "tools.css",
+                        "updates.js",
+                        "updates.css",
+                    )
                 )
             if name == "loopkite-medical":
                 resources.add("loopkite_medical/review.md")

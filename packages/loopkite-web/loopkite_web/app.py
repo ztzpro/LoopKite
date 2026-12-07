@@ -71,6 +71,8 @@ def create_app(
     tools_path=None,
     index=None,
     tool_warning="",
+    updates=None,
+    check_on_start=True,
 ):
     if demo and model is None:
         model = DemoModel()
@@ -105,15 +107,33 @@ def create_app(
                 manager.remote.clear()
                 opts = manager.bind(model, context)
                 tool_warning = "MCP 工具命名冲突，已停用远程工具。"
-        yield
+        check_task = asyncio.create_task(updates.startup()) if updates and check_on_start else None
+        try:
+            yield
+        finally:
+            if check_task:
+                check_task.cancel()
+                await asyncio.gather(check_task, return_exceptions=True)
+            if updates and _app.state.update_task:
+                await _app.state.update_task
 
     app = FastAPI(title="LoopKite", docs_url=None, redoc_url=None, lifespan=lifespan)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "[::1]"])
+
+    if updates:
+        from .updates import add_update_routes
+
+        app.state.demo = demo
+        add_update_routes(
+            app, updates, lambda: bool(active) or applying or picker.locked(), lambda: revision
+        )
 
     @app.middleware("http")
     async def local_requests(request: Request, call_next):
         if request.method != "GET" and request.headers.get("x-loopkite") != "1":
             return JSONResponse({"detail": "missing local client header"}, status_code=403)
+        if updates and request.method != "GET" and updates.phase in {"downloading", "restarting"}:
+            return JSONResponse({"detail": "更新中，暂不接收新任务。"}, status_code=409)
         response = await call_next(request)
         response.headers["Content-Security-Policy"] = (
             "default-src 'self'; frame-ancestors 'none'; base-uri 'none'"
@@ -311,8 +331,8 @@ def create_app(
     async def run(prompt: Prompt, request: Request):
         if not prompt.text.strip():
             raise HTTPException(422, "empty task")
-        if applying:
-            raise HTTPException(409, "工具更新中，请稍后重试。")
+        if applying or (updates and app.state.update_task and not app.state.update_task.done()):
+            raise HTTPException(409, "更新中，请稍后重试。")
         if model is None:
             raise HTTPException(409, "model_not_configured")
         check_revision(request)

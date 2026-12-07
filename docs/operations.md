@@ -6,7 +6,7 @@
 
 `requirements.txt` 锁定 Windows x64、CPython 3.13 的运行依赖（含 MCP 客户端）；`requirements-dev.txt` 和 `requirements-build.txt` 分别增加开发和打包工具。升级依赖时同步检查包内 `pyproject.toml` 的版本范围和对应 requirements 的版本、wheel 哈希。可用 `.\python\python.exe -m pip hash <wheel路径>` 计算已核对来源的 wheel 哈希。其他平台按各包的 `pyproject.toml` 安装，不复用 Windows 专用锁定文件。
 
-开发环境会以可编辑方式安装八个本地包，不会安装或启动 ToolUniverse。用 `.\python\python.exe -m loopkite_cli --version` 核对安装元数据。下列命令行入口位于 `python\Scripts\`，也可以像示例一样按模块启动。
+开发环境会以可编辑方式安装九个本地包，不会安装或启动 ToolUniverse。用 `.\python\python.exe -m loopkite_cli --version` 核对安装元数据。下列命令行入口位于 `python\Scripts\`，也可以像示例一样按模块启动。
 
 | 入口 | 能力 | 什么时候需要外部服务 |
 |---|---|---|
@@ -19,7 +19,7 @@
 
 ## 工具配置与权限
 
-Web 与 CLI 默认读取用户目录的 `.loopkite/tools.json`，可用 `--tools-config 路径` 指定独立配置。文件含本机路径和 MCP 地址，请勿共享或放入密钥。未选中「保存到本机」时，已有文件保持不变。`--no-saved-tools` 忽略已保存配置。显式传入文档、索引或插件会整体替换本次运行的知识来源和领域选择；显式 MCP 参数替换已保存的服务列表。命令行覆盖默认不写回。
+Web 与 CLI 在安装版中读取用户目录的 `.loopkite/tools.json`，在便携版中读取 `Data/tools.json`，可用 `--tools-config 路径` 指定独立配置。文件含本机路径和 MCP 地址，请勿共享或放入密钥。未选中「保存到本机」时，已有文件保持不变。`--no-saved-tools` 忽略已保存配置。显式传入文档、索引或插件会整体替换本次运行的知识来源和领域选择；显式 MCP 参数替换已保存的服务列表。命令行覆盖默认不写回。
 
 ```powershell
 # 独立试验配置，不改变默认配置。写入前会校验工具和文档。
@@ -72,6 +72,16 @@ async def run_jobs():
 
 自动组装仅传递 `delegable=True` 且不需要审批的工具。SDK 显式传给 Team 的工具由宿主负责审核，禁止审批工具和内置递归委派；工具描述与标记不能替代沙箱。子任务继承主任务的执行前拦截策略，但不继承主会话、笔记或用户审批通道。默认每个父运行最多委派 8 个任务，单个子任务独立计算轮数、工具次数和 Token 预算。父预算不是整棵任务树的总费用上限。
 
+## 发布版更新
+
+服务只读取 `https://github.com/ztzpro/LoopKite/releases/latest/download/release-manifest.json`，不需 GitHub Token。仅识别 `vX.Y.Z` 稳定版。缓存仅供展示，应用更新前重新读取并比对，不接受网页传入的 URL、文件路径或摘要。检查失败时仍可离线使用，首次正式发布前可能返回 404。
+
+更新器只在确认后下载到应用目录的 `.loopkite-update-<随机 ID>`。下载目标包括同一标签的 `updater-x64.exe` 与便携 ZIP。分别校验大小和 SHA-256；未签名的摘要不能独立证明发布者身份。此功能只适用于可信、可写的目录，不能由 Agent 调用。不要以管理员身份运行更新器。
+
+Web 任务运行期间请等待任务完成再更新。CLI 非交互安装须显式传 `--yes`。更新器等旧进程退出后获取独占锁，替换两个程序、`_internal`、版本文件、官方说明和示例；其余文件（包括 Data、便携标记、卸载信息和自有文档）不在替换清单内。成功后在后续启动时回收备份。更新不会迁移数据库或保留内存会话；重启会恢复原 Web 端口及启动时的演示模式，其他临时参数请自行重新指定。
+
+若新进程在就绪前退出，更新器尝试回滚；若新进程仍在运行但没有在限时内确认，不冒险覆盖，保留 `backup`、`failure.log` 等诊断文件。发生断电或恢复失败时，请先关闭全部实例，备份用户数据和该目录，再从可信发行包修复，勿直接清空目录。
+
 ## 工作台与发布检查
 
 工作台只绑定 `127.0.0.1`，面向单个可信用户，没有多租户认证。`POST /api/run` 返回 SSE，`POST /api/control` 需要当前 `session`、`run_id` 及 `steer`、`follow_up` 或 `cancel` 动作。两个接口都需要请求头 `X-LoopKite: 1`。会话过期或请求结束后不能复用旧控制指令。网页「导出记录」只导出本次任务的带序号事件，不含正文；工具名、ID 与耗时依然可能敏感。
@@ -86,6 +96,6 @@ $packages = (Get-ChildItem -Directory .\packages\loopkite-*).FullName
 .\python\python.exe scripts/verify_wheels.py dist
 ```
 
-校验脚本读取根目录的项目版本，校验八个 wheel 的 ZIP 完整性、元数据、内部依赖、入口点和静态资源。它不会执行发布。单独安装通用部分时，不安装 `loopkite-medical`，不声明 `loopkite-core[mcp]`；相关测试会跳过。使用真实服务之前还需要在授权环境核对模型兼容性、数据出境规则、MCP 工具名称和费用。
+校验脚本读取根目录的项目版本，校验九个 wheel 的 ZIP 完整性、元数据、内部依赖、入口点和静态资源。它不会执行发布。单独安装通用部分时，不安装 `loopkite-medical`，不声明 `loopkite-core[mcp]`；相关测试会跳过。使用真实服务之前还需要在授权环境核对模型兼容性、数据出境规则、MCP 工具名称和费用。
 
 要生成 Windows x64 便携包，运行 `.\scripts\build_windows.ps1`。脚本在 `build\` 下单独解压一份 Python，安装锁定的构建依赖和已校验的本地 wheel，运行单元测试，再用 PyInstaller 打包 CLI 和 Web。脚本会解压 ZIP 并离线验证两个入口、文档检索、插件和 Web 流式响应。验证通过后，`dist\` 下会生成 `LoopKite\`、版本化 ZIP 及 `.sha256`。分发时使用 ZIP，不要单独复制 EXE。此过程不依赖开发用的 `python\`，也不会发布到远程。
