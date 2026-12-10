@@ -32,7 +32,8 @@ jobs:
       - name: Build and test Clang updater
         run: |
           $env:PATH = "${env:ProgramFiles}\LLVM\bin;$env:PATH"
-          .\scripts\build_updater.ps1
+          # The runner's LLVM 20 cannot build against VS 2026's default 14.52 STL (requires Clang 22+).
+          .\scripts\build_updater.ps1 -VCToolsVersion '14.44'
       - name: Compile per-user installer
         run: .\scripts\build_installer.ps1 -Bootstrap
       - name: Verify the stable release asset set

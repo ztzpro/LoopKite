@@ -1,13 +1,18 @@
 #requires -Version 7.4
 [CmdletBinding()]
-param([ValidateSet('Debug','Release')][string]$Configuration = 'Release')
+param(
+    [ValidateSet('Debug','Release')][string]$Configuration = 'Release',
+    [ValidatePattern('^[0-9]+\.[0-9]+$')][string]$VCToolsVersion
+)
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $root = Split-Path -Parent $PSScriptRoot
 $build = Join-Path $root "build\updater-$Configuration"
-$compiler = (Get-Command clang-cl.exe -CommandType Application).Source
+# Keep only the first PATH match; interpolating multiple hits would join paths with spaces.
+$compiler = (Get-Command clang-cl.exe -CommandType Application -TotalCount 1).Source
 $llvm = Split-Path $compiler -Parent
-$ninja = (Get-Command ninja.exe -CommandType Application).Source
+$ninja = (Get-Command ninja.exe -CommandType Application -TotalCount 1).Source
+Write-Host "Clang: $compiler; Ninja: $ninja"
 $cache = New-Item -ItemType Directory -Force -Path "$root\build\downloads"
 $zip = Join-Path $cache.FullName 'miniz-3.1.2.zip'
 if (-not (Test-Path -LiteralPath $zip)) {
@@ -23,7 +28,13 @@ $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.e
 $vs = & $vswhere -latest -products '*' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
 if (-not $vs) { throw 'Windows SDK and Visual Studio C++ build tools are required.' }
 Import-Module "$vs\Common7\Tools\Microsoft.VisualStudio.DevShell.dll"
-Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments '-arch=x64 -host_arch=x64 -no_logo'
+$devArgs = '-arch=x64 -host_arch=x64 -no_logo'
+if ($VCToolsVersion) { $devArgs += " -vcvars_ver=$VCToolsVersion" }
+Enter-VsDevShell -VsInstallPath $vs -SkipAutomaticLocation -DevCmdArguments $devArgs
+if ($VCToolsVersion -and $env:VCToolsVersion -notlike "$VCToolsVersion.*") {
+    throw "Requested MSVC headers and libraries $VCToolsVersion, but DevShell selected '$env:VCToolsVersion'."
+}
+Write-Host "MSVC headers and libraries: $env:VCToolsInstallDir"
 & cmake -S "$root\native\updater" -B $build -G Ninja "-DCMAKE_BUILD_TYPE=$Configuration" `
     "-DCMAKE_MAKE_PROGRAM=$ninja" "-DCMAKE_C_COMPILER=$compiler" "-DCMAKE_CXX_COMPILER=$compiler" `
     "-DCMAKE_LINKER=$llvm\lld-link.exe" "-DCMAKE_AR=$llvm\llvm-lib.exe" "-DMINIZ_DIR=$($deps.Replace('\','/'))"
