@@ -1,0 +1,71 @@
+name: Windows release
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: loopkite-release-${{ github.repository }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 35
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Verify version and build standalone Python distribution
+        env:
+          RELEASE_TAG: ${{ github.event_name == 'push' && github.ref_name || '' }}
+        run: |
+          if ($env:RELEASE_TAG -and $env:RELEASE_TAG -cnotmatch '^v[0-9]+\.[0-9]+\.[0-9]+$') { throw 'Expected vX.Y.Z' }
+          .\scripts\build_windows.ps1 -Tag $env:RELEASE_TAG
+      - name: Build and test Clang updater
+        run: |
+          $env:PATH = "${env:ProgramFiles}\LLVM\bin;$env:PATH"
+          .\scripts\build_updater.ps1
+      - name: Compile per-user installer
+        run: .\scripts\build_installer.ps1 -Bootstrap
+      - name: Verify the stable release asset set
+        run: python -I -X utf8 scripts\release.py
+      - name: Store the three binaries and local manifest preview
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: loopkite-windows-x64
+          if-no-files-found: error
+          compression-level: 0
+          path: |
+            dist/LoopKite-v*-Setup-x64.exe
+            dist/LoopKite-v*-Portable-x64.zip
+            dist/updater-x64.exe
+            dist/release-manifest.json
+
+  publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag' && github.repository == 'ztzpro/LoopKite'
+    needs: build
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: loopkite-windows-x64
+          path: dist
+      - name: Upload assets to draft, verify GitHub digests and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        run: python3 -I -X utf8 scripts/release.py --tag "$RELEASE_TAG" --publish

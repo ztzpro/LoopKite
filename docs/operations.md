@@ -99,3 +99,20 @@ $packages = (Get-ChildItem -Directory .\packages\loopkite-*).FullName
 校验脚本读取根目录的项目版本，校验九个 wheel 的 ZIP 完整性、元数据、内部依赖、入口点和静态资源。它不会执行发布。单独安装通用部分时，不安装 `loopkite-medical`，不声明 `loopkite-core[mcp]`；相关测试会跳过。使用真实服务之前还需要在授权环境核对模型兼容性、数据出境规则、MCP 工具名称和费用。
 
 要生成 Windows x64 便携包，运行 `.\scripts\build_windows.ps1`。脚本在 `build\` 下单独解压一份 Python，安装锁定的构建依赖和已校验的本地 wheel，运行单元测试，再用 PyInstaller 打包 CLI 和 Web。脚本会解压 ZIP 并离线验证两个入口、文档检索、插件和 Web 流式响应。验证通过后，`dist\` 下会生成 `LoopKite\`、版本化 ZIP 及 `.sha256`。分发时使用 ZIP，不要单独复制 EXE。此过程不依赖开发用的 `python\`，也不会发布到远程。
+
+## 构建与发布 Windows 正式版
+
+使用 PowerShell 7.4+，在 Windows x64 上安装 CMake 3.25+、Ninja、带 clang-cl 与 lld-link 的 LLVM，以及 Visual Studio C++ Build Tools 和 Windows SDK。开发者命令行环境只提供头文件、静态运行库和 Windows SDK；不生成 Visual Studio 工程。安装器可指定 `-Compiler <ISCC.exe 路径>` 或使用 `-Bootstrap` 下载并核验项目内的便携编译器。
+
+```powershell
+.\scripts\build_windows.ps1
+.\scripts\build_updater.ps1
+.\scripts\build_installer.ps1 -Bootstrap
+.\python\python.exe -I -X utf8 scripts\release.py
+```
+
+最后一步只在 `dist` 生成供本地核对的 `release-manifest.json`，不上传。可在 GitHub Actions 的 **Windows release** 工作流中手动运行同一构建，手动触发只产生 Actions artifact。首次发布前应在干净 Windows 环境人工验证安装、卸载和版本升级；在仓库设置中限制谁可以推送正式标签。
+
+正式发布时，根项目和九个包的版本、内部依赖约束、待发布标签 `vX.Y.Z` 必须一致。仅 `ztzpro/LoopKite` 的正式版标签推送触发有写权限的发布任务，使用短期 `GITHUB_TOKEN`。上传 Setup、Portable ZIP 和 `updater-x64.exe` 后，工作流逐项核对 GitHub 的 `digest`、文件名、大小和状态，再生成带发行说明的正式清单，上传并复核全部四件资产。只有通过后才发布为 Latest。不生成额外的 Update ZIP、独立签名或更新分支。
+
+校验失败不覆盖已有 Release；如已有同名草稿，需人工核实后再处理。不要把本地预览清单当作 GitHub 校验过的发行清单。发布后建议重新下载四个附件，核对清单并在隔离环境执行一次从上一版本升级的验收。
